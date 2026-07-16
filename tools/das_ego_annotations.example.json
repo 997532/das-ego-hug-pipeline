@@ -1,0 +1,15 @@
+{
+  "camera": 2,
+  "grasps": [
+    {
+      "grasp_frame": "000120",
+      "start_frame": "000060",
+      "end_frame": "000110",
+      "stride": 5,
+      "mano_fit": "mano_fits/000120.npz",
+      "object_name": "example_object",
+      "condition_point": [800.0, 650.0],
+      "crop_size": 1200
+    }
+  ]
+}
