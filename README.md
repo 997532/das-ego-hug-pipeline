@@ -1,17 +1,31 @@
-# DAS-Ego → HUG
+# DAS-Ego → HUG Pipeline
 
-将 DAS-Ego 第一视角双目抓取录制转换为 HUG 可训练样本。
+![HUG overview](assets/img/teaser.webp)
 
-当前端到端示例：
+> 上图为仓库中保留的 HUG 总体示意图；本项目重点补充 DAS-Ego 数据构建与质量审核链。
+
+把 DAS-Ego 第一视角双目抓取录制转换为 HUG 可训练样本，并提供训练、推理和可视化入口。
+
+当前仓库已完成一次端到端鼠标抓取验证，同时将事件相关参数从通用代码中移除，可继续处理笔记本、杯子等新物体。
 
 ```text
-事件：右手抓取黑色鼠标
-抓取帧：001085
-无手输入帧：000990、001010、001020、001030
-输出：4 个 HUG .pkl
+MCAP
+→ RGB/标定/Pose 导出
+→ 双目校正
+→ S2M2 深度
+→ 参数化事件提取
+→ HaMeR 候选
+→ RGB-D 米制 MANO
+→ 相机 Pose 验证
+→ 抓取姿态传播
+→ Object Mask
+→ condition point
+→ HUG pkl
+→ Dataset 验收
+→ 训练/推理/可视化
 ```
 
-## 当前状态
+## 项目状态
 
 ```text
 RGB-D 构建                 pass
@@ -19,54 +33,56 @@ MANO 米制拟合              pass
 官方相机位姿审计           pass
 静态点验证                 pass
 抓取姿态传播               pass
-人工 Object Mask           pass，4/4，当前正式样本来源
-SAM 3 单帧 Mask            pass，001030 score=0.9492
-SAM 3 批量脚本             ready，待 4 帧批量审核
-condition point            pass
-HUG pkl                    pass
+人工 Object Mask           pass
+SAM 3 图像 Mask            pass
+SAM 3 视频 Mask            available
+condition point           pass
+HUG pkl                   pass
 GraspDataset 验收          pass
 4 样本过拟合               pass
-推理与交互可视化           pass
-overfit_test               pass
+推理与可视化               pass
 ready_for_training         true
 production_ready           false
 ```
 
-`ready_for_training=true` 表示流水线可继续扩展事件和开展试验性训练；目前只有 1 个事件、4 个高度相关样本，不能据此判断泛化能力或生产可用性。
+`ready_for_training=true` 只表示代码链和数据格式已打通。当前示例规模不足以证明模型泛化能力。
 
-## 流水线
+## 代码结构
 
 ```text
-MCAP
-→ 双目校正 RGB
-→ S2M2 对齐深度
-→ 抓取事件提取
-→ HaMeR
-→ RGB-D 米制 MANO
-→ 官方 VIO/外参审计
-→ 静态点验证
-→ 抓取姿态传播到无手帧
-→ Object Mask（人工多边形或 SAM 3）
-→ condition point
-→ 裁剪、缩放、更新 K
-→ HUG pkl
-→ GraspDataset 验收
-→ 4 样本过拟合
-→ 推理与可视化
+.
+├── src/                         # HUG 模型、Dataset、训练、推理、可视化
+│   ├── dataloader/
+│   ├── models/
+│   ├── utils/
+│   └── cli.py                   # 安装后的命令行入口
+├── tools/                       # DAS-Ego → HUG 数据流水线工具
+│   ├── _common.py               # 轻量公共 I/O、帧号和路径函数
+│   ├── event_config.py          # 事件 YAML 解析与校验
+│   └── run_event_pipeline.py    # 配置驱动的流水线计划/执行器
+├── configs/
+│   ├── events/                  # 事件配置示例
+│   └── examples/                # 鼠标训练示例
+├── tests/                       # 不依赖模型权重的基础测试
+├── docs/                        # 详细流程、代码地图和开发说明
+├── assets/                      # 小型公开资源
+├── environment.yaml
+└── pyproject.toml
 ```
 
-## 环境
+每个文件的职责见 [`docs/codebase_guide.md`](docs/codebase_guide.md)。
+
+## 环境安装
+
+建议继续使用已验证的 Conda 环境：
 
 ```bash
-source ~/anaconda3/etc/profile.d/conda.sh
+conda env create -f environment.yaml
 conda activate hug
-cd ~/hug
-
-export PYTHONNOUSERSITE=1
-export PYTHONPATH=.:src
+python -m pip install -e .
 ```
 
-当前已验证：
+已验证环境：
 
 ```text
 Ubuntu 22.04
@@ -74,178 +90,180 @@ Python 3.10.6
 PyTorch 2.9.1
 CUDA 12.8
 NumPy 2.2.6
-OpenCV 5.0.0.93
-SciPy 1.15.3
-ModelScope 1.38.1
-Transformers Sam3Model / Sam3Processor 可用
 ```
 
-SAM 3 本地目录：
+SAM 3、HaMeR、S2M2、MANO 和对应权重需要按各自许可证单独安装，不随仓库上传。
 
-```text
-local_models/sam3/
-├── model.safetensors
-├── config.json
-├── processor_config.json
-└── tokenizer / 其他 Transformers 配置
-```
+## 快速开始：配置驱动的新事件
 
-## Object Mask：保留两种方法
-
-两种方法输出相同格式：
-
-```text
-单通道 uint8 PNG
-背景=0，目标=255
-shape=(1300,1600)
-文件名=<frame>_camera2.png
-```
-
-### 方法 A：人工多边形
+复制一个事件配置：
 
 ```bash
-PYTHONNOUSERSITE=1 python tools/annotate_object_masks.py \
-  event_samples/event_000_mouse
+cp configs/events/event_001_notebook.example.yaml \
+   configs/events/event_001_notebook.yaml
 ```
 
-交互：左键加点、右键撤销、`R` 清空、Enter/空格保存、Esc 退出。
+先修改：
 
-### 方法 B：SAM 3 文本提示
+```text
+paths.episode_dir
+paths.pose_txt
+frames.*
+pose_validation.static_point_uv
+mask.method / mask.text_prompt
+```
+
+只打印完整执行计划，不运行：
 
 ```bash
-PYTHONNOUSERSITE=1 python tools/annotate_object_masks_sam3.py \
-  event_samples/event_000_mouse \
+python tools/run_event_pipeline.py \
+  configs/events/event_001_notebook.yaml
+```
+
+查看阶段：
+
+```bash
+python tools/run_event_pipeline.py \
+  configs/events/event_001_notebook.yaml \
+  --list-stages
+```
+
+执行指定阶段：
+
+```bash
+python tools/run_event_pipeline.py \
+  configs/events/event_001_notebook.yaml \
+  --stages extract hamer \
+  --execute
+```
+
+从某一步执行到某一步：
+
+```bash
+python tools/run_event_pipeline.py \
+  configs/events/event_001_notebook.yaml \
+  --from-stage align \
+  --to-stage mask \
+  --execute
+```
+
+已存在的输出默认跳过；使用 `--force` 强制重跑。
+
+> 流水线不会自动把人工审核标记为通过。HaMeR、静态 Pose、传播结果和 Mask 仍必须人工查看。
+
+## 主要流水线工具
+
+| 阶段 | 工具 |
+|---|---|
+| MCAP 导出 | `tools/das_ego_record_episode.py` |
+| 双目校正 | `tools/das_ego_rectify_stereo_matlab_equiv.py` |
+| S2M2 深度 | `tools/das_ego_s2m2_depth.py` |
+| 事件提取 | `tools/extract_event_frames.py` |
+| HaMeR 候选 | `tools/run_hamer_candidates.py` |
+| MANO 米制对齐 | `tools/align_mano_multijoint_depth.py` |
+| MANO schema 转换 | `tools/convert_metric_fit_for_hug.py` |
+| camera2 Pose | `tools/build_official_camera2_pose_candidates.py` |
+| Pose 静态点验证 | `tools/validate_pose_propagation.py` |
+| 抓取传播 | `tools/propagate_grasp_to_nohand.py` |
+| 人工 Mask | `tools/annotate_object_masks.py` |
+| SAM 3 图像 Mask | `tools/annotate_object_masks_sam3.py` |
+| SAM 3 视频 Mask | `tools/annotate_object_masks_sam3_video.py` |
+| condition point | `tools/build_final_annotations.py` |
+| HUG 打包 | `tools/das_ego_to_hug.py` |
+| Dataset 验收 | `tools/validate_hug_dataset_visuals.py` |
+
+所有工具仍支持原来的直接脚本方式：
+
+```bash
+python tools/extract_event_frames.py --help
+```
+
+也支持模块方式：
+
+```bash
+python -m tools.extract_event_frames --help
+```
+
+## Object Mask
+
+下游统一要求：
+
+```text
+单通道 PNG
+uint8
+背景=0
+目标物体=255
+尺寸与事件 RGB 一致
+文件名=<frame>_camera<camera>.png
+```
+
+### 人工标注
+
+```bash
+python tools/annotate_object_masks.py \
+  event_samples/event_001_notebook
+```
+
+省略 `--frames` 时自动读取：
+
+```text
+annotation_draft.json → roles.no_hand_frames
+```
+
+### SAM 3 图像模式
+
+```bash
+python tools/annotate_object_masks_sam3.py \
+  event_samples/event_001_notebook \
   --model-dir local_models/sam3 \
-  --frames 000990 001010 001020 001030 \
-  --camera 2 \
-  --text-prompt "computer mouse" \
+  --text-prompt "brown spiral notebook"
+```
+
+### SAM 3 视频模式
+
+```bash
+python tools/annotate_object_masks_sam3_video.py \
+  event_samples/event_001_notebook \
+  --model-dir local_models/sam3 \
+  --text-prompt "brown spiral notebook" \
   --output-dir \
-    event_samples/event_000_mouse/object_masks_sam3_candidate
+    event_samples/event_001_notebook/object_masks_sam3_video_candidate
 ```
 
-脚本会：
+视频模式会保持目标轨迹并输出预览视频，但正式 HUG 数据仍应使用与 Depth、Pose 同步的事件 RGB 序列。
 
-```text
-只加载一次模型
-逐帧选择最高 score 的实例
-保存 0/255 全分辨率 Mask
-生成 previews/*.jpg
-记录面积、bbox、深度统计
-人工 Mask 存在时计算 IoU / Dice / Precision / Recall
-已有 Mask 默认跳过
-```
+## 训练
 
-覆盖已有输出用 `--overwrite`；需要只保留最大连通域时加 `--keep-largest-component`。
-
-当前单图验证：
-
-```text
-frame=001030
-prompt=computer mouse
-score=0.9492
-人工检查：良好
-```
-
-批量生成后必须查看：
-
-```text
-event_samples/event_000_mouse/object_masks_sam3_candidate/previews/
-event_samples/event_000_mouse/object_masks_sam3_candidate/mask_annotation_report.json
-```
-
-## 从 Mask 之后重建 4 个样本
-
-先选择本次 Mask 来源：
+默认配置：
 
 ```bash
-# 当前正式样本使用人工 Mask
-MASK_DIR=event_samples/event_000_mouse/object_masks_manual_candidate
-
-# SAM 3 四帧审核通过后可改为
-# MASK_DIR=event_samples/event_000_mouse/object_masks_sam3_candidate
-```
-
-### 1. condition point 与 annotation
-
-```bash
-PYTHONNOUSERSITE=1 python tools/build_final_annotations.py \
-  event_samples/event_000_mouse \
-  --reference-frame 001030 \
-  --grasp-frame 001085 \
-  --source-frames 000990 001010 001020 001030 \
-  --crop-size 1200 \
-  --mask-dir "$MASK_DIR"
-```
-
-### 2. MANO 转 HUG schema
-
-```bash
-PYTHONNOUSERSITE=1 python tools/convert_metric_fit_for_hug.py \
-  event_samples/event_000_mouse/mano_candidates/001085/metric_alignment_multijoint/metric_fit_multijoint.npz \
-  event_samples/event_000_mouse/mano_candidates/001085/metric_alignment_multijoint/metric_fit_multijoint_hug.npz
-```
-
-### 3. 生成 HUG 样本
-
-```bash
-PYTHONNOUSERSITE=1 python tools/das_ego_to_hug.py \
-  event_samples/event_000_mouse \
-  --annotations event_samples/event_000_mouse/final_annotations.json \
-  --output-dir data/das_hug/event_000_mouse \
-  --rgb-dir event_samples/event_000_mouse/rgb \
-  --depth-dir event_samples/event_000_mouse/depth \
-  --pose-dir event_samples/event_000_mouse/poses_official_candidate \
-  --pose-validation-review \
-    event_samples/event_000_mouse/pose_validation_official_candidate/static_validation_review.json \
-  --propagation-review \
-    event_samples/event_000_mouse/propagated_grasp_official_candidate/propagation_visual_review.json \
-  --calibration event_samples/event_000_mouse/calib/camera2.npz \
-  --mask-dir "$MASK_DIR"
-```
-
-`build_final_annotations.py` 和 `das_ego_to_hug.py` 必须使用同一个 `MASK_DIR`。
-
-## 快速验证现有样本
-
-```bash
-PYTHONPATH=.:src PYTHONNOUSERSITE=1 \
-python tools/validate_hug_dataset_visuals.py \
-  data/das_hug/event_000_mouse
-```
-
-当前结果：
-
-```text
-样本数：4
-MANO 重投影 median/P90：0 px / 0 px
-condition point：4/4 位于 224×224 内
-condition point 到点云最近距离：0～3.2 mm
-```
-
-## 4 样本过拟合
-
-```bash
-PYTHONPATH=.:src PYTHONNOUSERSITE=1 \
 python -m src.train \
-  --config-path configs/train_event_000_mouse_smoke.yaml
-
-PYTHONPATH=.:src PYTHONNOUSERSITE=1 \
-python -m src.train \
-  --config-path configs/train_event_000_mouse_overfit.yaml
+  --config-path configs/train.yaml
 ```
 
-当前 3000 步结果：
-
-```text
-val_loss    = 0.337208
-val_loss_v  = 0.232360
-val_loss_3d = 0.005242
-```
-
-## 推理与可视化
+安装项目后也可以：
 
 ```bash
-PYTHONPATH=.:src PYTHONNOUSERSITE=1 \
+hug-train --config-path configs/train.yaml
+```
+
+鼠标冒烟测试：
+
+```bash
+python -m src.train \
+  --config-path configs/examples/train_event_000_mouse_smoke.yaml
+```
+
+鼠标 3000 步过拟合：
+
+```bash
+python -m src.train \
+  --config-path configs/examples/train_event_000_mouse_overfit.yaml
+```
+
+## 推理
+
+```bash
 python -m src.inference \
   --checkpoint-path outputs/event_000_mouse_overfit/checkpoints/last.pt \
   --dataset-path data/das_hug/event_000_mouse \
@@ -253,22 +271,68 @@ python -m src.inference \
   --no-use-ema
 ```
 
-`pcl_use_rgb: true` 时，`src/inference.py` 必须把 `batch["pcl_rgb"]` 传给 `model.sample()`。
+当前 `src/inference.py` 已包含 `pcl_rgb` 传递修复。
+
+## 可视化
 
 ```bash
-PYTHONPATH=.:src PYTHONNOUSERSITE=1 \
 python -m src.visualize_predictions \
   --dataset-path data/das_hug/event_000_mouse
 ```
 
-浏览器访问 `http://localhost:8080`。
+或者：
 
-## 重要约束
+```bash
+python -m src.app --help
+```
 
-1. 不根据目录名猜测 Pose 语义。
-2. 修改位姿链后必须重做静态点验证。
-3. 人工和 SAM 3 Mask 必须分目录保存，并明确记录 `MASK_DIR`。
-4. 修改或切换 Mask 后必须重做 condition point、annotation、pkl、验收和相关训练。
-5. SAM 3 高置信度不等于自动通过，必须审核预览、面积、深度和跨帧一致性。
-6. Depth 与 Mask 缩放必须使用最近邻插值。
-7. 当前只验证了 1 个事件，正式训练前必须扩充数据并按事件或录制划分 train/val/test。
+## 开发检查
+
+```bash
+make check
+```
+
+等价于：
+
+```bash
+python -m compileall src tools tests
+pytest -q
+python tools/check_project.py
+```
+
+提交前清理缓存：
+
+```bash
+find . -type d -name __pycache__ -prune -exec rm -rf {} +
+find . -type f -name '*.pyc' -delete
+```
+
+## 数据和权重
+
+仓库不包含：
+
+```text
+原始 MCAP / MP4
+processed / event_samples
+HUG pkl
+SAM 3 / HaMeR / S2M2 权重
+MANO 模型文件
+训练 checkpoint
+```
+
+详见 [`.gitignore`](.gitignore) 和 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
+
+## 详细文档
+
+- [`docs/pipeline_reference.md`](docs/pipeline_reference.md)：原始完整流程参考
+- [`docs/case_study_mouse.md`](docs/case_study_mouse.md)：鼠标事件验证记录
+- [`docs/codebase_guide.md`](docs/codebase_guide.md)：文件职责和依赖关系
+- [`docs/configuration.md`](docs/configuration.md)：事件 YAML 配置
+- [`docs/development.md`](docs/development.md)：开发和测试规范
+- [`docs/review_gates.md`](docs/review_gates.md)：人工审核 JSON 和通过条件
+- [`docs/migration_v0.2.md`](docs/migration_v0.2.md)：把整理版同步到现有 Git 仓库
+- [`ORGANIZATION_REPORT.md`](ORGANIZATION_REPORT.md)：本轮代码整理和验证报告
+
+## License
+
+项目代码许可证见 [`LICENSE`](LICENSE)。第三方项目和模型仍受各自许可证约束。

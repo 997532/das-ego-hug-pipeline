@@ -3,10 +3,60 @@ requires = ["setuptools>=61.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "hug"
-version = "0.1.0"
-description = "Human Universal Grasping"
+name = "das-ego-hug-pipeline"
+version = "0.2.0"
+description = "DAS-Ego RGB-D grasp data conversion and Human Universal Grasping tools"
+readme = "README.md"
 requires-python = ">=3.10"
+license = {file = "LICENSE"}
+keywords = ["egocentric", "grasping", "rgb-d", "mano", "robotics"]
+dependencies = [
+    "numpy>=1.26",
+    "opencv-python",
+    "Pillow",
+    "PyYAML",
+    "scipy",
+    "rich",
+    "omegaconf",
+    "safetensors",
+    "tyro",
+]
+
+[project.optional-dependencies]
+model = [
+    "torch",
+    "torchvision",
+    "transformers",
+    "roma",
+    "viser",
+    "plotly",
+    "nbformat>=4.2.0",
+]
+sam3 = [
+    "torch",
+    "transformers",
+    "huggingface-hub",
+]
+recording = [
+    "mcap",
+    "protobuf",
+]
+dev = [
+    "pytest>=8",
+    "ruff>=0.6",
+    "pre-commit",
+]
+
+[project.urls]
+Repository = "https://github.com/997532/das-ego-hug-pipeline"
+
+[project.scripts]
+hug-train = "hug.cli:train"
+hug-infer = "hug.cli:infer"
+hug-prepare-inputs = "hug.cli:prepare_inputs"
+hug-visualize = "hug.cli:visualize"
+hug-app = "hug.cli:app"
+hug-compute-norm-stats = "hug.cli:compute_norm_stats"
 
 [tool.setuptools]
 packages = [
@@ -15,9 +65,30 @@ packages = [
     "hug.models",
     "hug.utils",
 ]
+include-package-data = true
 
 [tool.setuptools.package-dir]
 hug = "src"
 "hug.dataloader" = "src/dataloader"
 "hug.models" = "src/models"
 "hug.utils" = "src/utils"
+
+[tool.setuptools.data-files]
+"share/das-ego-hug-pipeline/assets" = [
+    "assets/mano_rhand_mesh_faces.npy",
+    "assets/mano_rhand_shape.npy",
+    "assets/norm_stats.json",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+target-version = "py310"
+line-length = 88
+exclude = ["assets/mano"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP"]
+ignore = ["E501"]

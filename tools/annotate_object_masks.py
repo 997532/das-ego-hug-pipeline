@@ -10,7 +10,6 @@ provided.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 from pathlib import Path
 from typing import Any
@@ -19,49 +18,10 @@ import cv2
 import numpy as np
 
 
-def _find_rgb(event_dir: Path, frame: str, camera: int) -> Path:
-    for suffix in (".jpg", ".jpeg", ".png"):
-        path = event_dir / "rgb" / f"{frame}_camera{camera}{suffix}"
-        if path.is_file():
-            return path
-    raise FileNotFoundError(f"找不到 frame={frame} camera={camera} 的 RGB")
-
-
-def _resolve_frames(
-    event_dir: Path,
-    requested_frames: list[str] | None,
-) -> list[str]:
-    """Resolve frames from CLI or annotation_draft.json."""
-    if requested_frames:
-        frames = [str(frame).zfill(6) for frame in requested_frames]
-    else:
-        draft_path = event_dir / "annotation_draft.json"
-        if not draft_path.is_file():
-            raise ValueError(
-                "未提供 --frames，且事件目录中不存在 annotation_draft.json"
-            )
-        draft = json.loads(draft_path.read_text(encoding="utf-8"))
-        frames = [
-            str(frame).zfill(6)
-            for frame in draft.get("roles", {}).get("no_hand_frames", [])
-        ]
-
-    if not frames:
-        raise ValueError(
-            "没有待处理帧；请提供 --frames，或在 "
-            "annotation_draft.json 中设置 roles.no_hand_frames"
-        )
-    if len(set(frames)) != len(frames):
-        raise ValueError(f"待处理帧中存在重复项: {frames}")
-    return frames
-
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+try:
+    from tools._common import atomic_write_json, find_rgb, resolve_event_frames, sha256_file
+except ModuleNotFoundError:  # direct execution: python tools/<script>.py
+    from _common import atomic_write_json, find_rgb, resolve_event_frames, sha256_file
 
 
 def _mask_stats(mask: np.ndarray) -> dict[str, Any]:
@@ -155,9 +115,9 @@ def main() -> None:
     args = parser.parse_args()
 
     event_dir = args.event_dir.expanduser().resolve()
-    frames = _resolve_frames(event_dir, args.frames)
+    frames = resolve_event_frames(event_dir, args.frames)
     output_dir = (
-        args.output_dir.resolve()
+        args.output_dir.expanduser().resolve()
         if args.output_dir is not None
         else event_dir / "object_masks_manual_candidate"
     )
@@ -176,7 +136,7 @@ def main() -> None:
 
     try:
         for frame in frames:
-            rgb_path = _find_rgb(event_dir, frame, args.camera)
+            rgb_path = find_rgb(event_dir, frame, args.camera)
             mask_path = output_dir / f"{frame}_camera{args.camera}.png"
             if mask_path.is_file() and not args.overwrite:
                 mask = cv2.imread(str(mask_path), cv2.IMREAD_GRAYSCALE)
@@ -187,7 +147,7 @@ def main() -> None:
                     "mask": str(mask_path),
                     "status": "existing",
                     **_mask_stats(mask),
-                    "mask_sha256": _sha256(mask_path),
+                    "mask_sha256": sha256_file(mask_path),
                 }
                 print(f"skip existing: {mask_path}")
                 continue
@@ -204,22 +164,16 @@ def main() -> None:
                 "status": "annotated",
                 "polygon_xy": polygon,
                 **_mask_stats(mask),
-                "rgb_sha256": _sha256(rgb_path),
-                "mask_sha256": _sha256(mask_path),
+                "rgb_sha256": sha256_file(rgb_path),
+                "mask_sha256": sha256_file(mask_path),
             }
-            report_path.write_text(
-                json.dumps(report, indent=2, ensure_ascii=False) + "\n",
-                encoding="utf-8",
-            )
+            atomic_write_json(report_path, report)
             print(f"saved: {mask_path}")
     except KeyboardInterrupt:
         print("annotation stopped; completed masks were preserved")
     finally:
         cv2.destroyAllWindows()
-        report_path.write_text(
-            json.dumps(report, indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8",
-        )
+        atomic_write_json(report_path, report)
         print(f"report: {report_path}")
 
 

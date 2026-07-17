@@ -32,23 +32,16 @@ from typing import Any
 import cv2
 import numpy as np
 
+try:
+    from tools._geometry import project_points
+except ModuleNotFoundError:  # direct execution
+    from _geometry import project_points
 
-def _load_annotation(path: Path) -> dict[str, Any]:
-    if not path.exists():
-        raise FileNotFoundError(path)
-    return json.loads(path.read_text(encoding="utf-8"))
 
-
-def _project(
-    points: np.ndarray,
-    K: np.ndarray,
-) -> tuple[np.ndarray, np.ndarray]:
-    z = points[:, 2]
-    valid = np.isfinite(points).all(axis=1) & (z > 1e-6)
-    uv = np.full((points.shape[0], 2), np.nan, dtype=np.float64)
-    uv[valid, 0] = K[0, 0] * points[valid, 0] / z[valid] + K[0, 2]
-    uv[valid, 1] = K[1, 1] * points[valid, 1] / z[valid] + K[1, 2]
-    return uv, valid
+try:
+    from tools._common import find_rgb, load_json
+except ModuleNotFoundError:  # direct execution: python tools/<script>.py
+    from _common import find_rgb, load_json
 
 
 def _transform_points(points: np.ndarray, T_dst_src: np.ndarray) -> np.ndarray:
@@ -84,14 +77,6 @@ def _read_pose(
     if convention == "world_to_camera":
         return np.linalg.inv(pose)
     raise ValueError(f"未知 pose convention：{convention}")
-
-
-def _find_rgb(event_dir: Path, frame: str, camera: int) -> Path:
-    for extension in (".jpg", ".jpeg", ".png"):
-        path = event_dir / "rgb" / f"{frame}_camera{camera}{extension}"
-        if path.exists():
-            return path
-    raise FileNotFoundError(f"找不到 frame={frame} 的 RGB")
 
 
 def _draw_overlay(
@@ -242,7 +227,7 @@ def main() -> None:
             f"复核 Pose 目录 {reviewed_pose_dir} 与请求目录 {pose_dir} 不一致"
         )
 
-    annotation = _load_annotation(event_dir / "annotation_draft.json")
+    annotation = load_json(event_dir / "annotation_draft.json")
     if args.target_frames:
         target_frames = [
             str(frame).zfill(6) for frame in args.target_frames
@@ -344,8 +329,8 @@ def main() -> None:
             T_camera_target_camera_grasp,
         )
 
-        landmarks_uv, landmarks_valid = _project(landmarks_target, K)
-        vertices_uv, vertices_valid = _project(vertices_target, K)
+        landmarks_uv, landmarks_valid = project_points(landmarks_target, K)
+        vertices_uv, vertices_valid = project_points(vertices_target, K)
 
         positive_z_ratio = float(
             np.mean(vertices_target[:, 2] > 1e-6)
@@ -392,7 +377,7 @@ def main() -> None:
             in_image_landmark_ratio=np.asarray(in_image_ratio),
         )
 
-        rgb_path = _find_rgb(event_dir, frame, args.camera)
+        rgb_path = find_rgb(event_dir, frame, args.camera)
         image = cv2.imread(str(rgb_path), cv2.IMREAD_COLOR)
         if image is None:
             raise IOError(f"读取失败：{rgb_path}")

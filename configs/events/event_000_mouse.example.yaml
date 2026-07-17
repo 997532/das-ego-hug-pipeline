@@ -1,0 +1,57 @@
+version: 1
+
+event:
+  id: event_000_mouse
+  object_name: mouse
+  hand: right
+  camera: 2
+  notes: Black computer mouse grasped with the right hand.
+
+paths:
+  episode_dir: processed/<episode>
+  event_dir: event_samples/event_000_mouse
+  dataset_dir: data/das_hug/event_000_mouse
+  pose_txt: pose.txt
+  hamer_root: ~/hamer
+  sam3_model_dir: local_models/sam3
+
+frames:
+  all:
+    - "000990"
+    - "001010"
+    - "001020"
+    - "001030"
+    - "001050"
+    - "001065"
+    - "001075"
+    - "001080"
+    - "001085"
+    - "001090"
+    - "001095"
+    - "001120"
+  no_hand: ["000990", "001010", "001020", "001030"]
+  approach: "001050"
+  contact: "001065"
+  stable_grasp_candidates: ["001075", "001080", "001085", "001090"]
+  primary_grasp: "001085"
+  object_motion_start: "001095"
+  post_grasp_check: "001120"
+
+alignment:
+  max_adjust_rotation_deg: 15.0
+
+pose_validation:
+  source_frame: "001030"
+  target_frames: ["001075", "001080", "001085"]
+  static_point_uv: [994, 600]
+
+condition:
+  reference_frame: "001030"
+
+mask:
+  method: sam3_image
+  text_prompt: computer mouse
+  output_dir: event_samples/event_000_mouse/object_masks_sam3_candidate
+
+packaging:
+  crop_size: 1200

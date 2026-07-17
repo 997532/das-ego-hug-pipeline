@@ -1,0 +1,24 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  lightweight-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install lightweight test dependencies
+        run: python -m pip install --upgrade pip pytest pyyaml
+      - name: Install project metadata
+        run: python -m pip install -e . --no-deps
+      - name: Compile source
+        run: python -m compileall -q src tools
+      - name: Run tests
+        run: pytest -q
+      - name: Repository checks
+        run: python tools/check_project.py

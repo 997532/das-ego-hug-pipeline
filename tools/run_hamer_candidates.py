@@ -29,10 +29,10 @@ import numpy as np
 import torch
 
 
-def load_annotation(path: Path) -> dict[str, Any]:
-    if not path.exists():
-        raise FileNotFoundError(path)
-    return json.loads(path.read_text(encoding="utf-8"))
+try:
+    from tools._common import find_rgb, load_json
+except ModuleNotFoundError:  # direct execution: python tools/<script>.py
+    from _common import find_rgb, load_json
 
 
 def get_candidate_frames(annotation: dict[str, Any]) -> list[str]:
@@ -49,14 +49,6 @@ def get_candidate_frames(annotation: dict[str, Any]) -> list[str]:
             "或 primary_grasp_frame"
         )
     return frames
-
-
-def find_rgb(event_dir: Path, frame: str, camera: int) -> Path:
-    for ext in (".jpg", ".jpeg", ".png"):
-        path = event_dir / "rgb" / f"{frame}_camera{camera}{ext}"
-        if path.exists():
-            return path
-    raise FileNotFoundError(f"找不到 frame={frame} 的 camera{camera} RGB")
 
 
 def select_bbox(image: np.ndarray, frame: str) -> list[float]:

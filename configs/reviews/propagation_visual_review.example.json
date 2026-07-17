@@ -1,0 +1,8 @@
+{
+  "verdict": "pending",
+  "pose_dir": "/absolute/path/to/event/poses_official_candidate",
+  "source_grasp_frame": "001890",
+  "reviewed_frames": ["001770", "001780", "001790", "001795"],
+  "reviewer": "",
+  "notes": "Set verdict to pass_for_object_mask_stage only after the propagated hand is plausible in every reviewed no-hand frame."
+}

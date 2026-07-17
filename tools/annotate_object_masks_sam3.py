@@ -18,7 +18,6 @@ inference.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -28,52 +27,15 @@ import cv2
 import numpy as np
 import torch
 from PIL import Image
-from transformers import Sam3Model, Sam3Processor
+try:
+    from tools._common import atomic_write_json, find_rgb, resolve_event_frames, sha256_file
+except ModuleNotFoundError:  # direct execution: python tools/<script>.py
+    from _common import atomic_write_json, find_rgb, resolve_event_frames, sha256_file
 
-
-def _find_rgb(event_dir: Path, frame: str, camera: int) -> Path:
-    for suffix in (".jpg", ".jpeg", ".png"):
-        path = event_dir / "rgb" / f"{frame}_camera{camera}{suffix}"
-        if path.is_file():
-            return path
-    raise FileNotFoundError(f"找不到 frame={frame} camera={camera} 的 RGB")
-
-
-def _resolve_frames(
-    event_dir: Path,
-    requested_frames: list[str] | None,
-) -> list[str]:
-    """Resolve frames from CLI or annotation_draft.json."""
-    if requested_frames:
-        frames = [str(frame).zfill(6) for frame in requested_frames]
-    else:
-        draft_path = event_dir / "annotation_draft.json"
-        if not draft_path.is_file():
-            raise ValueError(
-                "未提供 --frames，且事件目录中不存在 annotation_draft.json"
-            )
-        draft = json.loads(draft_path.read_text(encoding="utf-8"))
-        frames = [
-            str(frame).zfill(6)
-            for frame in draft.get("roles", {}).get("no_hand_frames", [])
-        ]
-
-    if not frames:
-        raise ValueError(
-            "没有待处理帧；请提供 --frames，或在 "
-            "annotation_draft.json 中设置 roles.no_hand_frames"
-        )
-    if len(set(frames)) != len(frames):
-        raise ValueError(f"待处理帧中存在重复项: {frames}")
-    return frames
-
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+try:
+    from tools._sam3_common import largest_component, resolve_device
+except ModuleNotFoundError:  # direct execution
+    from _sam3_common import largest_component, resolve_device
 
 
 def _mask_stats(mask: np.ndarray) -> dict[str, Any]:
@@ -112,16 +74,6 @@ def _read_binary_mask(path: Path, expected_shape: tuple[int, int] | None = None)
             f"mask 尺寸不一致: {path}, got={mask.shape}, expected={expected_shape}"
         )
     return mask
-
-
-def _largest_component(mask: np.ndarray) -> np.ndarray:
-    binary = (mask > 0).astype(np.uint8)
-    count, labels, stats, _ = cv2.connectedComponentsWithStats(binary, connectivity=8)
-    if count <= 1:
-        return mask
-    areas = stats[1:, cv2.CC_STAT_AREA]
-    label = 1 + int(np.argmax(areas))
-    return (labels == label).astype(np.uint8) * 255
 
 
 def _depth_stats(depth_path: Path, mask: np.ndarray) -> dict[str, Any]:
@@ -199,14 +151,6 @@ def _mask_comparison(pred: np.ndarray, reference_path: Path) -> dict[str, Any]:
         "precision": float(precision),
         "recall": float(recall),
     }
-
-
-def _resolve_device(value: str) -> torch.device:
-    if value == "auto":
-        return torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    if value == "cuda" and not torch.cuda.is_available():
-        raise RuntimeError("指定了 --device cuda，但当前 CUDA 不可用")
-    return torch.device(value)
 
 
 def _resolve_dtype(value: str, device: torch.device) -> torch.dtype:
@@ -338,7 +282,15 @@ def main() -> None:
     if not model_dir.is_dir():
         raise FileNotFoundError(f"SAM3 模型目录不存在: {model_dir}")
 
-    frames = _resolve_frames(event_dir, args.frames)
+    try:
+        from transformers import Sam3Model, Sam3Processor
+    except ImportError as exc:
+        raise ImportError(
+            "当前 transformers 不包含 Sam3Model/Sam3Processor；"
+            "请安装支持 SAM 3 的 Transformers 版本。"
+        ) from exc
+
+    frames = resolve_event_frames(event_dir, args.frames)
 
     output_dir = (
         args.output_dir.expanduser().resolve()
@@ -361,7 +313,7 @@ def main() -> None:
     preview_dir.mkdir(parents=True, exist_ok=True)
     report_path = output_dir / "mask_annotation_report.json"
 
-    device = _resolve_device(args.device)
+    device = resolve_device(args.device)
     dtype = _resolve_dtype(args.dtype, device)
 
     report: dict[str, Any] = {
@@ -411,7 +363,7 @@ def main() -> None:
 
     for frame in frames:
         try:
-            rgb_path = _find_rgb(event_dir, frame, args.camera)
+            rgb_path = find_rgb(event_dir, frame, args.camera)
             mask_path = output_dir / f"{frame}_camera{args.camera}.png"
             preview_path = preview_dir / f"{frame}_camera{args.camera}_preview.jpg"
             depth_path = depth_dir / f"{frame}_camera{args.camera}.png"
@@ -435,8 +387,8 @@ def main() -> None:
                     "status": "existing",
                     **_mask_stats(mask),
                     "depth": _depth_stats(depth_path, mask),
-                    "rgb_sha256": _sha256(rgb_path),
-                    "mask_sha256": _sha256(mask_path),
+                    "rgb_sha256": sha256_file(rgb_path),
+                    "mask_sha256": sha256_file(mask_path),
                 }
                 if manual_path is not None:
                     frame_report["manual_comparison"] = _mask_comparison(mask, manual_path)
@@ -501,7 +453,7 @@ def main() -> None:
                 mask = (mask > 0).astype(np.uint8) * 255
 
             if args.keep_largest_component:
-                mask = _largest_component(mask)
+                mask = largest_component(mask)
 
             stats = _mask_stats(mask)
             box = None
@@ -535,17 +487,14 @@ def main() -> None:
                 "candidates": _candidate_summary(scores_np, boxes_np, candidate_count),
                 **stats,
                 "depth": _depth_stats(depth_path, mask),
-                "rgb_sha256": _sha256(rgb_path),
-                "mask_sha256": _sha256(mask_path),
+                "rgb_sha256": sha256_file(rgb_path),
+                "mask_sha256": sha256_file(mask_path),
             }
             if manual_path is not None:
                 frame_report["manual_comparison"] = _mask_comparison(mask, manual_path)
 
             report["frames"][frame] = frame_report
-            report_path.write_text(
-                json.dumps(report, indent=2, ensure_ascii=False) + "\n",
-                encoding="utf-8",
-            )
+            atomic_write_json(report_path, report)
             print(
                 f"saved frame={frame} score={score if score is not None else 'n/a'} "
                 f"foreground={stats['foreground_pixels']} -> {mask_path}"
@@ -558,27 +507,21 @@ def main() -> None:
                 "error_type": type(exc).__name__,
                 "error": str(exc),
             }
-            report_path.write_text(
-                json.dumps(report, indent=2, ensure_ascii=False) + "\n",
-                encoding="utf-8",
-            )
+            atomic_write_json(report_path, report)
             print(f"ERROR frame={frame}: {type(exc).__name__}: {exc}")
             if not args.continue_on_error:
                 raise
 
     report["completed_at_utc"] = datetime.now(timezone.utc).isoformat()
-    report["requested_frames"] = [str(x) for x in args.frames]
+    report["requested_frames"] = frames
     report["failed_frames"] = failures
     report["verdict"] = "pass" if not failures else "partial_failure"
-    report_path.write_text(
-        json.dumps(report, indent=2, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-    )
+    atomic_write_json(report_path, report)
 
     print(f"report: {report_path}")
     if failures:
         raise RuntimeError(f"SAM3 标注存在失败帧: {failures}")
-    print(f"SAM3 batch annotation: PASS ({len(args.frames)} frames)")
+    print(f"SAM3 batch annotation: PASS ({len(frames)} frames)")
 
 
 if __name__ == "__main__":
