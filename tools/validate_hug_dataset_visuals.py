@@ -32,7 +32,10 @@ import cv2
 import numpy as np
 import torch
 
-from src.dataloader.grasp_dataset import GraspDataset
+try:
+    from hug.dataloader.grasp_dataset import GraspDataset
+except ModuleNotFoundError:  # source checkout before ``pip install -e .``
+    from src.dataloader.grasp_dataset import GraspDataset
 
 
 MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)

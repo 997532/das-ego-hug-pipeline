@@ -1,3 +1,5 @@
+> **详细参考文档：** 本文记录完整的数据构建背景和审计过程；命令行参数如有差异，以当前脚本 `--help` 和根目录 `README.md` 为准。
+
 # DAS-Ego → HUG 数据构建项目：完整逻辑与数据流程说明
 
 > 本文档用于解释整个项目“为什么做、每一步输入什么、处理什么、输出什么，以及这些数据之间是什么关系”。  
@@ -2483,8 +2485,8 @@ PY
 | 13 | `tools/convert_metric_fit_for_hug.py` | MANO rotmat → 轴角兼容格式 | 已完成 |
 | 14 | `tools/das_ego_to_hug.py` | 裁剪、更新 K、写 HUG pkl | 已完成 |
 | 15 | `tools/validate_hug_dataset_visuals.py` | 数值、几何、点云验收与清晰版人工检查图 | 已完成 |
-| 16 | `configs/train_event_000_mouse_smoke.yaml` | 20 步冒烟训练 | 已完成 |
-| 17 | `configs/train_event_000_mouse_overfit.yaml` | 3000 步过拟合训练 | 已完成 |
+| 16 | `configs/examples/train_event_000_mouse_smoke.yaml` | 20 步冒烟训练 | 已完成 |
+| 17 | `configs/examples/train_event_000_mouse_overfit.yaml` | 3000 步过拟合训练 | 已完成 |
 | 18 | `src/train.py` | 单 GPU flow matching 训练 | 已完成 |
 | 19 | `src/inference.py` | 已包含 `pcl_rgb` 修复；checkpoint 推理并写 `grasp_pred` | 已完成 |
 | 20 | `src/visualize_predictions.py` | viser 交互式预测可视化 | 已完成 |
@@ -2812,8 +2814,8 @@ nearest point-cloud distance=0～3.2 mm
 专用配置：
 
 ```text
-configs/train_event_000_mouse_smoke.yaml
-configs/train_event_000_mouse_overfit.yaml
+configs/examples/train_event_000_mouse_smoke.yaml
+configs/examples/train_event_000_mouse_overfit.yaml
 ```
 
 核心设置：
@@ -2840,7 +2842,7 @@ warmup_steps = 100
 ```bash
 PYTHONPATH=.:src PYTHONNOUSERSITE=1 \
 python -m src.train \
-  --config-path configs/train_event_000_mouse_overfit.yaml
+  --config-path configs/examples/train_event_000_mouse_overfit.yaml
 ```
 
 错误：

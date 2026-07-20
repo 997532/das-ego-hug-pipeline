@@ -13,6 +13,8 @@ dependencies:
       - nbformat>=4.2.0
       - pyyaml
       - pre-commit
+      - pytest
+      - ruff
       - scipy
       - transformers
       - huggingface-hub

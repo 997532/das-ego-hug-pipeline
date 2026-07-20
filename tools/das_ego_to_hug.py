@@ -5,7 +5,7 @@ RGB rectification and aligned-depth generation.  A MANO fit is required only
 at each grasp frame.  The fitted wrist is moved into world coordinates with
 the grasp-frame camera pose and then into every selected hand-free camera.
 
-See ``tools/das_ego_annotations.example.json`` for the annotation schema.
+See ``configs/annotations/final_annotations.example.json`` for the annotation schema.
 """
 
 from __future__ import annotations
@@ -21,8 +21,12 @@ import numpy as np
 import torch
 from scipy.spatial.transform import Rotation
 
-from hug.models.mano import MANO, mano_params_to_grasp_dict
-from hug.utils.data_keys import MANO_RIGHT_MESH_FACES_FILE
+try:
+    from hug.models.mano import MANO, mano_params_to_grasp_dict
+    from hug.utils.data_keys import MANO_RIGHT_MESH_FACES_FILE
+except ModuleNotFoundError:  # source checkout before ``pip install -e .``
+    from src.models.mano import MANO, mano_params_to_grasp_dict
+    from src.utils.data_keys import MANO_RIGHT_MESH_FACES_FILE
 
 
 TARGET_SIZE = 224

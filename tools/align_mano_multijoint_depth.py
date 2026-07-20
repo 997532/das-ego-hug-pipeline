@@ -36,24 +36,17 @@ from typing import Any
 import cv2
 import numpy as np
 
+try:
+    from tools._geometry import project_points
+except ModuleNotFoundError:  # direct execution
+    from _geometry import project_points
+
 
 PALM_JOINTS = np.asarray([0, 5, 9, 13, 17], dtype=np.int64)
 
 
 def _scalar(value: Any) -> float:
     return float(np.asarray(value).reshape(-1)[0])
-
-
-def _project(
-    points: np.ndarray,
-    K: np.ndarray,
-) -> tuple[np.ndarray, np.ndarray]:
-    z = points[:, 2]
-    valid = np.isfinite(points).all(axis=1) & (z > 1e-6)
-    uv = np.full((points.shape[0], 2), np.nan, dtype=np.float64)
-    uv[valid, 0] = K[0, 0] * points[valid, 0] / z[valid] + K[0, 2]
-    uv[valid, 1] = K[1, 1] * points[valid, 1] / z[valid] + K[1, 2]
-    return uv, valid
 
 
 def _unproject(u: float, v: float, z: float, K: np.ndarray) -> np.ndarray:
@@ -82,7 +75,7 @@ def _virtual_projection(
         ],
         dtype=np.float64,
     )
-    return _project(points_root + translation[None, :], K_virtual)
+    return project_points(points_root + translation[None, :], K_virtual)
 
 
 def _read_anchor_from_previous(
@@ -651,8 +644,8 @@ def main() -> None:
         translation,
     )
 
-    joints_uv, joints_valid = _project(joints_metric, K)
-    vertices_uv, _ = _project(vertices_metric, K)
+    joints_uv, joints_valid = project_points(joints_metric, K)
+    vertices_uv, _ = project_points(vertices_metric, K)
 
     compare = (
         target_valid

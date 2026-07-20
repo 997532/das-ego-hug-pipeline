@@ -1,0 +1,61 @@
+version: 1
+
+event:
+  id: event_001_notebook
+  object_name: notebook
+  hand: right
+  camera: 2
+  notes: Brown spiral notebook grasped from the right edge.
+
+paths:
+  episode_dir: processed/<episode>
+  event_dir: event_samples/event_001_notebook
+  dataset_dir: data/das_hug/event_001_notebook
+  pose_txt: pose.txt
+  hamer_root: ~/hamer
+  sam3_model_dir: local_models/sam3
+
+frames:
+  all:
+    - "001770"
+    - "001780"
+    - "001790"
+    - "001795"
+    - "001810"
+    - "001820"
+    - "001830"
+    - "001840"
+    - "001850"
+    - "001860"
+    - "001870"
+    - "001880"
+    - "001890"
+    - "001900"
+    - "001910"
+  no_hand: ["001770", "001780", "001790", "001795"]
+  approach: "001830"
+  contact: "001850"
+  stable_grasp_candidates: ["001870", "001880", "001890", "001900"]
+  primary_grasp: "001890"
+  object_motion_start: null
+  post_grasp_check: "001910"
+
+alignment:
+  max_adjust_rotation_deg: 15.0
+
+pose_validation:
+  source_frame: "001790"
+  target_frames: ["001870", "001880", "001890"]
+  # Replace with a confirmed static background point before execution.
+  static_point_uv: [650, 480]
+
+condition:
+  reference_frame: "001790"
+
+mask:
+  method: sam3_video
+  text_prompt: brown spiral notebook
+  output_dir: event_samples/event_001_notebook/object_masks_sam3_video_candidate
+
+packaging:
+  crop_size: 1200

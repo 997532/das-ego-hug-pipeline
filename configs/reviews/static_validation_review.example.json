@@ -1,0 +1,8 @@
+{
+  "verdict": "pending",
+  "pose_dir": "/absolute/path/to/event/poses_official_candidate",
+  "source_frame": "001790",
+  "reviewed_frames": ["001870", "001880", "001890"],
+  "reviewer": "",
+  "notes": "Set verdict to pass only after every projected marker remains on the same static physical point."
+}
