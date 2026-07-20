@@ -2,23 +2,40 @@ name: CI
 
 on:
   push:
+    branches:
+      - main
   pull_request:
+
+permissions:
+  contents: read
 
 jobs:
   lightweight-checks:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
         with:
           python-version: "3.10"
+
       - name: Install lightweight test dependencies
-        run: python -m pip install --upgrade pip pytest pyyaml
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "numpy>=1.26" "pytest>=8" PyYAML
+
       - name: Install project metadata
         run: python -m pip install -e . --no-deps
+
       - name: Compile source
-        run: python -m compileall -q src tools
+        run: python -m compileall -q src tools tests
+
       - name: Run tests
-        run: pytest -q
+        run: python -m pytest -q
+
       - name: Repository checks
         run: python tools/check_project.py
