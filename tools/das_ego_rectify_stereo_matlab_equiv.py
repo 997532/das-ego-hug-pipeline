@@ -13,7 +13,7 @@
 
 推荐输入目录（由 das_ego_record_episode.py 生成）：
 
-    raw_episodes/<episode>/
+    artifacts/recordings/<episode>/raw/
       rgb/000000_camera2.jpg
       rgb/000000_camera3.jpg
       calib/camera2.npz
@@ -24,7 +24,7 @@
 
 输出目录：
 
-    processed/<episode>/
+    artifacts/recordings/<episode>/processed/
       rgb/000000_camera2.jpg
       rgb/000000_camera3.jpg
       poses/000000_T_world_camera2.npy
@@ -41,8 +41,8 @@
 
 示例：
 
-    python tools/das_ego_rectify_stereo.py raw_episodes/$EPISODE \
-      --output-dir processed/$EPISODE \
+    python tools/das_ego_rectify_stereo.py artifacts/recordings/$EPISODE/raw \
+      --output-dir artifacts/recordings/$EPISODE/processed \
       --left-camera 2 --right-camera 3 \
       --focal-scale 1.4 --principal-point-mode center \
       --transform-convention cam_to_ref \
@@ -50,8 +50,8 @@
 
 如果希望直接指定共同焦距，而不是按 MATLAB 的 P 均值乘 focalScale：
 
-    python tools/das_ego_rectify_stereo.py raw_episodes/$EPISODE \
-      --output-dir processed/$EPISODE \
+    python tools/das_ego_rectify_stereo.py artifacts/recordings/$EPISODE/raw \
+      --output-dir artifacts/recordings/$EPISODE/processed \
       --focal-length 700
 """
 
@@ -59,12 +59,10 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
 import re
-import shutil
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable, Literal, Optional
+from typing import Any, Literal, Optional
 
 import cv2
 import numpy as np
@@ -153,8 +151,8 @@ def _load_camera_npz(path: Path) -> CameraCalibration:
             raise ValueError(
                 f"{path} 看起来是已经极线校正后的标定文件（含 baseline_m 或 "
                 "R_rect_from_original），不是原始 Double Sphere 标定。"
-                "请把 raw_episodes/<episode>/calib/camera*.npz 作为输入，"
-                "而不是 processed/<episode>/calib/camera*.npz。"
+                "请把 artifacts/recordings/<episode>/raw/calib/camera*.npz "
+                "作为输入，而不是 processed/calib/camera*.npz。"
             )
 
     required = {"K", "D", "R", "P", "T_ref_cam", "width", "height"}

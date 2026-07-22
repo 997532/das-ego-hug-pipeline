@@ -8,12 +8,15 @@ The exporter focuses on the signals needed before HUG `.pkl` generation:
 * left/right 21-point hand tracking
 * optional stereo/SGBM depth for a selected reference camera
 * RGB visualizations with projected hand landmarks
+* per-camera MP4 review videos for the exported RGB frames
 
 Dependencies:
     pip install mcap protobuf
 
 Example:
-    python tools/das_ego_record_episode.py rawdata/episode.mcap --output-dir raw_episodes
+    python tools/das_ego_record_episode.py rawdata/episode.mcap
+    python tools/das_ego_record_episode.py rawdata/episode.mcap \
+        --episode-dir artifacts/recordings/episode/raw
     python tools/das_ego_record_episode.py rawdata/episode.mcap --cameras 2 3
 """
 
@@ -21,7 +24,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
 import shutil
 import tempfile
 from dataclasses import dataclass
@@ -172,6 +174,45 @@ def compressed_image_to_packet(msg: Any) -> bytes:
     return bytes(msg.data)
 
 
+def h264_annex_b_nal_types(data: bytes) -> list[int]:
+    """Return H.264 NAL unit types from an Annex-B encoded packet."""
+    nal_types: list[int] = []
+    index = 0
+    while index + 3 < len(data):
+        if data[index : index + 4] == b"\x00\x00\x00\x01":
+            nal_start = index + 4
+        elif data[index : index + 3] == b"\x00\x00\x01":
+            nal_start = index + 3
+        else:
+            index += 1
+            continue
+        if nal_start < len(data):
+            nal_types.append(data[nal_start] & 0x1F)
+        index = nal_start + 1
+    return nal_types
+
+
+def trim_h264_to_first_decodable_packet(
+    packets: list[TimedValue],
+) -> tuple[list[TimedValue], int]:
+    """Drop leading P-frames until an SPS/PPS-backed IDR packet is found.
+
+    DAS-Ego recordings can begin between GOP boundaries. OpenCV/FFmpeg drops
+    those leading P-frames, so keeping their timestamps would shift every
+    decoded frame backwards. Starting at the first decodable IDR preserves the
+    one-packet/one-frame timestamp correspondence used by the exporter.
+    """
+    saw_sps = False
+    saw_pps = False
+    for index, packet in enumerate(packets):
+        nal_types = h264_annex_b_nal_types(packet.value)
+        saw_sps = saw_sps or 7 in nal_types
+        saw_pps = saw_pps or 8 in nal_types
+        if 5 in nal_types and saw_sps and saw_pps:
+            return packets[index:], index
+    return packets, 0
+
+
 def camera_info_to_calib(msg: Any) -> CameraCalibration:
     K = np.asarray(getattr(msg, "k", getattr(msg, "K", np.eye(3).reshape(-1))), dtype=np.float64).reshape(3, 3)
     D = np.asarray(getattr(msg, "d", getattr(msg, "D", [])), dtype=np.float64).reshape(-1)
@@ -282,6 +323,9 @@ def decode_h264_packets(packets: list[TimedValue]) -> list[TimedValue]:
     """Decode one H264 packet stream and pair decoded frames with packet stamps."""
     if not packets:
         return []
+    packets, skipped_packets = trim_h264_to_first_decodable_packet(packets)
+    if skipped_packets:
+        print(f"skipped {skipped_packets} leading undecodable H264 packets")
     with tempfile.NamedTemporaryFile(suffix=".h264") as tmp:
         for packet in packets:
             tmp.write(packet.value)
@@ -309,6 +353,12 @@ def decode_h264_packets_to_dir(
     """Decode H264 packets to JPEG files and return timestamp/path records."""
     if not packets:
         return []
+    packets, skipped_packets = trim_h264_to_first_decodable_packet(packets)
+    if skipped_packets:
+        print(
+            f"camera{camera_idx}: skipped {skipped_packets} leading "
+            "undecodable H264 packets"
+        )
     output_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(suffix=".h264") as tmp:
         for packet in packets:
@@ -330,6 +380,69 @@ def decode_h264_packets_to_dir(
         cap.release()
     print(f"decoded camera{camera_idx}: {len(frames)} frames")
     return frames
+
+
+def infer_video_fps(records: list[dict], fallback: float = 30.0) -> float:
+    timestamps = np.asarray(
+        [record["timestamp"] for record in records], dtype=np.float64
+    )
+    if timestamps.size < 2:
+        return fallback
+    deltas = np.diff(timestamps)
+    deltas = deltas[np.isfinite(deltas) & (deltas > 1e-6)]
+    if deltas.size == 0:
+        return fallback
+    return float(1.0 / np.median(deltas))
+
+
+def write_rgb_videos(
+    rgb_dir: Path,
+    video_dir: Path,
+    cameras: list[int],
+    records: list[dict],
+    fps: Optional[float] = None,
+) -> tuple[dict[str, str], Optional[float]]:
+    """Write one MP4 review video per exported RGB camera."""
+    if not records:
+        return {}, None
+    output_fps = float(fps if fps is not None else infer_video_fps(records))
+    if not np.isfinite(output_fps) or output_fps <= 0:
+        raise ValueError(f"invalid video fps: {output_fps}")
+
+    video_dir.mkdir(parents=True, exist_ok=True)
+    video_paths: dict[str, str] = {}
+    fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+    for camera_idx in cameras:
+        relative_rgb_paths = [record["rgb"][str(camera_idx)] for record in records]
+        first = cv2.imread(str(rgb_dir.parent / relative_rgb_paths[0]))
+        if first is None:
+            raise IOError(f"failed to read {relative_rgb_paths[0]} for video")
+        height, width = first.shape[:2]
+        video_path = video_dir / f"camera{camera_idx}.mp4"
+        writer = cv2.VideoWriter(
+            str(video_path), fourcc, output_fps, (width, height)
+        )
+        if not writer.isOpened():
+            raise RuntimeError(f"failed to open MP4 writer: {video_path}")
+        try:
+            for relative_path in relative_rgb_paths:
+                frame = cv2.imread(str(rgb_dir.parent / relative_path))
+                if frame is None:
+                    raise IOError(f"failed to read {relative_path} for video")
+                if frame.shape[:2] != (height, width):
+                    raise ValueError(
+                        f"video frame size changed for camera{camera_idx}: "
+                        f"{frame.shape[1]}x{frame.shape[0]} != {width}x{height}"
+                    )
+                writer.write(frame)
+        finally:
+            writer.release()
+        video_paths[str(camera_idx)] = f"videos/{video_path.name}"
+        print(
+            f"wrote camera{camera_idx} video: {video_path} "
+            f"({len(records)} frames at {output_fps:.3f} fps)"
+        )
+    return video_paths, output_fps
 
 
 def load_bgr(value: Any) -> np.ndarray:
@@ -439,8 +552,8 @@ def save_depth_png(path: Path, depth_m: np.ndarray) -> None:
 
 
 def load_pose_txt(path: Path) -> list[TimedValue]:
-    if not path.exists():
-        return []
+    if not path.is_file():
+        raise FileNotFoundError(f"pose trajectory not found: {path}")
     stream = []
     with open(path) as f:
         for line in f:
@@ -455,6 +568,11 @@ def load_pose_txt(path: Path) -> list[TimedValue]:
             T[:3, 3] = [tx, ty, tz]
             T[:3, :3] = Rotation.from_quat([qx, qy, qz, qw]).as_matrix()
             stream.append(TimedValue(t, T))
+    if not stream:
+        raise ValueError(f"pose trajectory contains no valid rows: {path}")
+    timestamps = np.asarray([item.t for item in stream], dtype=np.float64)
+    if np.any(np.diff(timestamps) <= 0):
+        raise ValueError(f"pose timestamps must be strictly increasing: {path}")
     return stream
 
 
@@ -470,6 +588,11 @@ def default_pose_txt_for_mcap(path: Path) -> Optional[Path]:
         if candidate.exists():
             return candidate
     return None
+
+
+def default_episode_dir_for_mcap(path: Path) -> Path:
+    """Return the standardized output directory for a new recording."""
+    return Path("artifacts") / "recordings" / path.stem / "raw"
 
 
 def collect_mcap(
@@ -561,15 +684,20 @@ def collect_mcap(
     if collect_auxiliary and not vio_stream:
         pose_path = pose_txt or default_pose_txt_for_mcap(path)
         if pose_path is not None:
+            pose_path = pose_path.expanduser().resolve()
             vio_stream = load_pose_txt(pose_path)
             topic_types["pose_txt"] = str(pose_path)
+            print(
+                f"using external VIO trajectory: {pose_path} "
+                f"({len(vio_stream)} poses)"
+            )
 
     return image_streams, camera_infos, vio_stream, hand_streams, topic_types
 
 
 def export_episode(
     mcap_path: Path,
-    output_dir: Path,
+    output_dir: Optional[Path] = None,
     reference_camera: int = 2,
     stereo_partner: int = 3,
     cameras: Optional[list[int]] = None,
@@ -580,6 +708,9 @@ def export_episode(
     rgb_calib_only: bool = False,
     pose_txt: Optional[Path] = None,
     max_frames: Optional[int] = None,
+    make_videos: bool = True,
+    video_fps: Optional[float] = None,
+    episode_dir: Optional[Path] = None,
 ) -> Path:
     selected_cameras = sorted(set(cameras if cameras is not None else range(6)))
     if not selected_cameras:
@@ -595,13 +726,21 @@ def export_episode(
         make_depth = False
         annotate_hands = False
 
-    episode_dir = output_dir / mcap_path.stem
+    if output_dir is not None and episode_dir is not None:
+        raise ValueError("output_dir and episode_dir are mutually exclusive")
+    if episode_dir is None:
+        episode_dir = (
+            output_dir / mcap_path.stem
+            if output_dir is not None
+            else default_episode_dir_for_mcap(mcap_path)
+        )
     rgb_dir = episode_dir / "rgb"
     depth_dir = episode_dir / "depth"
     anno_dir = episode_dir / "annotated"
     pose_dir = episode_dir / "poses"
     hand_dir = episode_dir / "hands"
     calib_dir = episode_dir / "calib"
+    video_dir = episode_dir / "videos"
     cache_dir = episode_dir / "_decoded_rgb_cache"
     output_dirs = [rgb_dir, calib_dir, cache_dir]
     if make_depth:
@@ -610,6 +749,8 @@ def export_episode(
         output_dirs.append(anno_dir)
     if not rgb_calib_only:
         output_dirs.extend([pose_dir, hand_dir])
+    if make_videos:
+        output_dirs.append(video_dir)
     for directory in output_dirs:
         directory.mkdir(parents=True, exist_ok=True)
 
@@ -628,7 +769,11 @@ def export_episode(
     if missing_calib:
         raise ValueError(f"missing camera_info for cameras {missing_calib}")
     if not rgb_calib_only and not vio_stream:
-        raise ValueError(f"missing {VIO_TOPIC}")
+        raise ValueError(
+            f"missing {VIO_TOPIC} and no external pose trajectory was found. "
+            "Run rawdata/run.sh to generate "
+            "rawdata/data/output/<episode>/pose.txt, or pass --pose-txt."
+        )
 
     for cam_idx in selected_cameras:
         calib = camera_infos[cam_idx]
@@ -737,6 +882,17 @@ def export_episode(
         if max_frames is not None and len(records) >= max_frames:
             break
 
+    video_paths: dict[str, str] = {}
+    written_video_fps: Optional[float] = None
+    if make_videos:
+        video_paths, written_video_fps = write_rgb_videos(
+            rgb_dir,
+            video_dir,
+            selected_cameras,
+            records,
+            fps=video_fps,
+        )
+
     metadata = {
         "source_mcap": str(mcap_path),
         "topics": topic_types,
@@ -745,6 +901,14 @@ def export_episode(
         "cameras": selected_cameras,
         "num_frames": len(records),
         "rgb_calib_only": rgb_calib_only,
+        "pose_source": (
+            topic_types.get("pose_txt")
+            if "pose_txt" in topic_types
+            else (VIO_TOPIC if vio_stream else None)
+        ),
+        "num_pose_samples": len(vio_stream),
+        "videos": video_paths,
+        "video_fps": written_video_fps,
         "sync": {"stride": stride, "max_sync_dt": max_sync_dt},
         "coordinate_note": "T_b_c is treated as optical-camera to body. Per-camera pose is T_world_rig @ T_ref_cam; points in that camera frame project directly with K.",
     }
@@ -760,7 +924,25 @@ def export_episode(
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("mcap", type=Path)
-    parser.add_argument("--output-dir", type=Path, default=Path("raw_episodes"))
+    output_group = parser.add_mutually_exclusive_group()
+    output_group.add_argument(
+        "--episode-dir",
+        type=Path,
+        default=None,
+        help=(
+            "exact episode output directory; default: "
+            "artifacts/recordings/<mcap-stem>/raw"
+        ),
+    )
+    output_group.add_argument(
+        "--output-dir",
+        type=Path,
+        default=None,
+        help=(
+            "legacy parent output directory; the MCAP stem is appended. "
+            "Prefer --episode-dir for an explicit layout."
+        ),
+    )
     parser.add_argument("--reference-camera", type=int, default=2)
     parser.add_argument("--stereo-partner", type=int, default=3)
     parser.add_argument("--cameras", type=int, nargs="+", default=None)
@@ -769,8 +951,23 @@ def main() -> None:
     parser.add_argument("--no-depth", action="store_true")
     parser.add_argument("--no-annotate", action="store_true")
     parser.add_argument("--rgb-calib-only", action="store_true")
-    parser.add_argument("--pose-txt", type=Path, default=None)
+    parser.add_argument(
+        "--pose-txt",
+        type=Path,
+        default=None,
+        help=(
+            "external VIO trajectory; by default auto-detect "
+            "<mcap-dir>/output/<mcap-stem>/pose.txt"
+        ),
+    )
     parser.add_argument("--max-frames", type=int, default=None)
+    parser.add_argument("--no-video", action="store_true")
+    parser.add_argument(
+        "--video-fps",
+        type=float,
+        default=None,
+        help="MP4 frame rate; by default infer it from exported timestamps",
+    )
     args = parser.parse_args()
     rgb_calib_only = args.rgb_calib_only
 
@@ -787,6 +984,9 @@ def main() -> None:
         rgb_calib_only=rgb_calib_only,
         pose_txt=args.pose_txt,
         max_frames=args.max_frames,
+        make_videos=not args.no_video,
+        video_fps=args.video_fps,
+        episode_dir=args.episode_dir,
     )
     print(f"wrote {episode_dir}")
 

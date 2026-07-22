@@ -15,12 +15,12 @@ in every target image.
 Example
 -------
 python tools/validate_pose_propagation.py \
-  event_samples/event_000_mouse \
+  artifacts/events/event_000_object/workspace \
   --source-frame 001085
 
 You can avoid the interactive click:
 python tools/validate_pose_propagation.py \
-  event_samples/event_000_mouse \
+  artifacts/events/event_000_object/workspace \
   --source-frame 001085 --u 900 --v 610
 """
 
@@ -36,10 +36,18 @@ import cv2
 import numpy as np
 
 
-try:
-    from tools._common import find_rgb, load_json
-except ModuleNotFoundError:  # direct execution: python tools/<script>.py
-    from _common import find_rgb, load_json
+def _load_annotation(path: Path) -> dict[str, Any]:
+    if not path.exists():
+        raise FileNotFoundError(path)
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _find_rgb(event_dir: Path, frame: str, camera: int) -> Path:
+    for extension in (".jpg", ".jpeg", ".png"):
+        path = event_dir / "rgb" / f"{frame}_camera{camera}{extension}"
+        if path.exists():
+            return path
+    raise FileNotFoundError(f"找不到 frame={frame} 的 RGB")
 
 
 def _read_pose(path: Path, convention: str) -> np.ndarray:
@@ -205,11 +213,7 @@ def _draw_result(
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("event_dir", type=Path)
-    parser.add_argument(
-        "--source-frame",
-        required=True,
-        help="包含静态验证点的参考帧",
-    )
+    parser.add_argument("--source-frame", default="001085")
     parser.add_argument("--camera", type=int, default=2)
     parser.add_argument("--target-frames", nargs="*", default=None)
     parser.add_argument("--u", type=float, default=None)
@@ -244,7 +248,7 @@ def main() -> None:
     if not pose_dir.is_dir():
         raise FileNotFoundError(f"候选 Pose 目录不存在：{pose_dir}")
 
-    annotation = load_json(event_dir / "annotation_draft.json")
+    annotation = _load_annotation(event_dir / "annotation_draft.json")
     target_frames = (
         [str(frame).zfill(6) for frame in args.target_frames]
         if args.target_frames
@@ -265,7 +269,7 @@ def main() -> None:
         width = int(np.asarray(calibration["width"]).reshape(-1)[0])
         height = int(np.asarray(calibration["height"]).reshape(-1)[0])
 
-    source_rgb_path = find_rgb(event_dir, source_frame, args.camera)
+    source_rgb_path = _find_rgb(event_dir, source_frame, args.camera)
     source_depth_path = (
         event_dir / "depth" / f"{source_frame}_camera{args.camera}.png"
     )
@@ -356,7 +360,7 @@ def main() -> None:
                 and 0 <= uv[1] < height
             )
 
-            image_path = find_rgb(event_dir, target_frame, args.camera)
+            image_path = _find_rgb(event_dir, target_frame, args.camera)
             image = cv2.imread(str(image_path), cv2.IMREAD_COLOR)
             if image is None:
                 raise IOError(image_path)

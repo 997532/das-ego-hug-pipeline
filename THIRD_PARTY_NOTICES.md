@@ -1,17 +1,26 @@
-# Third-party notices
+# Third-party models and software
 
-本仓库集成或依赖下列第三方项目。它们的代码、模型和数据仍受各自许可证约束：
+This repository contains integration code only. It does not grant rights to redistribute or
+use third-party models, weights, datasets, or container images.
 
-- Human Universal Grasping (HUG)
-- DAS-Ego / DAS datakit
-- HaMeR
-- MANO / manotorch / smplx
-- SAM 3
-- S2M2
-- DINOv2
-- PyTorch / torchvision / torch-cluster
-- OpenCV, NumPy, SciPy, Viser, Transformers
+## MANO
 
-本仓库不再分发 SAM 3、HaMeR、S2M2、DINOv2 或 MANO 的大型权重与受限资产。使用者应从官方来源获取，并分别检查研究、商业使用和再分发条款。
+MANO is owned by the Max Planck Society and is licensed separately for approved uses. Users
+must register, accept the official license, and download the model themselves:
 
-`assets/mano_rhand_mesh_faces.npy`、`assets/mano_rhand_shape.npy` 和现有图像资源应在公开发布前确认来源和再分发许可。
+- Website: https://mano.is.tue.mpg.de/
+- License: https://mano.is.tue.mpg.de/license.html
+
+Do not commit `assets/mano/models/*.pkl` to this repository.
+
+## SAM 3, HaMeR, S2M2, and Ego SLAM
+
+SAM 3 weights, HaMeR, S2M2, and the Ego SLAM Docker image are external dependencies. Obtain
+them from their respective official distributions and comply with their licenses and terms.
+They are intentionally excluded from the GitHub release folder.
+
+## Data and checkpoints
+
+Raw MCAP recordings, extracted images, depth maps, trajectories, event artifacts, and trained
+checkpoints are not part of the source release. Before sharing any derived data or checkpoint,
+verify participant consent, privacy requirements, dataset terms, and third-party model terms.

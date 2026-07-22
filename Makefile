@@ -1,26 +1,28 @@
-PYTHON ?= python
-CONFIG ?= configs/events/event_001_notebook.example.yaml
+PYTHON ?= python3
 
-.PHONY: install compile test audit check clean plan
+.PHONY: help install-dev format lint test check
 
-install:
-	$(PYTHON) -m pip install -e .
+help:
+	@echo "install-dev  Install the package and development tools"
+	@echo "format       Format Python sources with Ruff"
+	@echo "lint         Run Ruff without modifying files"
+	@echo "test         Run lightweight repository tests"
+	@echo "check        Run compilation, lint, and tests"
 
-compile:
-	$(PYTHON) -m compileall -q src tools tests
+install-dev:
+	$(PYTHON) -m pip install -e '.[dev]'
+
+format:
+	$(PYTHON) -m ruff format src tools tests
+	$(PYTHON) -m ruff check --fix src tools tests
+
+lint:
+	$(PYTHON) -m ruff check src tools tests
 
 test:
-	$(PYTHON) -m pytest -q
+	$(PYTHON) -m pytest
 
-audit:
-	$(PYTHON) tools/check_project.py
-
-check: compile test audit
-
-plan:
-	$(PYTHON) tools/run_event_pipeline.py $(CONFIG)
-
-clean:
-	find . -type d -name '__pycache__' -prune -exec rm -rf {} +
-	find . -type f -name '*.pyc' -delete
-	rm -rf .pytest_cache .ruff_cache build dist *.egg-info
+check:
+	$(PYTHON) -m compileall -q src tools tests
+	$(MAKE) lint
+	$(MAKE) test

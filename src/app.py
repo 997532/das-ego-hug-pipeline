@@ -574,4 +574,10 @@ def app(
 
 
 if __name__ == "__main__":
-    tyro.cli(app)
+    try:
+        tyro.cli(app)
+    except KeyboardInterrupt:
+        console.print("\n[yellow]Interactive server stopped.[/yellow]")
+    except FileNotFoundError as exc:
+        console.print(f"[red]Error: {exc}[/red]")
+        raise SystemExit(2) from None

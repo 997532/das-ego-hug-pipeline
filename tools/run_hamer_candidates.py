@@ -29,10 +29,20 @@ import numpy as np
 import torch
 
 
-try:
-    from tools._common import find_rgb, load_json
-except ModuleNotFoundError:  # direct execution: python tools/<script>.py
-    from _common import find_rgb, load_json
+def _load_hamer_from_root(load_hamer, checkpoint: Path, hamer_root: Path):
+    """Load official HaMeR while its relative ``./_DATA`` paths are valid."""
+    original_cwd = Path.cwd()
+    try:
+        os.chdir(hamer_root)
+        return load_hamer(str(checkpoint))
+    finally:
+        os.chdir(original_cwd)
+
+
+def load_annotation(path: Path) -> dict[str, Any]:
+    if not path.exists():
+        raise FileNotFoundError(path)
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 def get_candidate_frames(annotation: dict[str, Any]) -> list[str]:
@@ -49,6 +59,14 @@ def get_candidate_frames(annotation: dict[str, Any]) -> list[str]:
             "或 primary_grasp_frame"
         )
     return frames
+
+
+def find_rgb(event_dir: Path, frame: str, camera: int) -> Path:
+    for ext in (".jpg", ".jpeg", ".png"):
+        path = event_dir / "rgb" / f"{frame}_camera{camera}{ext}"
+        if path.exists():
+            return path
+    raise FileNotFoundError(f"找不到 frame={frame} 的 camera{camera} RGB")
 
 
 def select_bbox(image: np.ndarray, frame: str) -> list[float]:
@@ -143,16 +161,14 @@ def main() -> None:
     parser.add_argument(
         "--hamer-root",
         type=Path,
-        default=Path("~/hamer"),
-        help="HaMeR 仓库目录，默认 ~/hamer",
+        default=Path("/home/wfs/hamer"),
     )
     parser.add_argument(
         "--checkpoint",
         type=Path,
-        default=None,
-        help=(
-            "HaMeR checkpoint；默认使用 "
-            "<hamer-root>/_DATA/hamer_ckpts/checkpoints/hamer.ckpt"
+        default=Path(
+            "/home/wfs/hamer/_DATA/"
+            "hamer_ckpts/checkpoints/hamer.ckpt"
         ),
     )
     parser.add_argument("--camera", type=int, default=2)
@@ -174,17 +190,7 @@ def main() -> None:
 
     event_dir = args.event_dir.expanduser().resolve()
     hamer_root = args.hamer_root.expanduser().resolve()
-    checkpoint = (
-        args.checkpoint.expanduser().resolve()
-        if args.checkpoint is not None
-        else (
-            hamer_root
-            / "_DATA"
-            / "hamer_ckpts"
-            / "checkpoints"
-            / "hamer.ckpt"
-        )
-    )
+    checkpoint = args.checkpoint.expanduser().resolve()
 
     if not event_dir.exists():
         raise FileNotFoundError(event_dir)
@@ -219,7 +225,10 @@ def main() -> None:
         height_calibrated = int(np.asarray(data["height"]).reshape(-1)[0])
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    model, model_cfg = load_hamer(str(checkpoint))
+    # Official HaMeR resolves MANO assets through ``./_DATA``. Load the model
+    # from the HaMeR repository so direct calls and pipeline execution behave
+    # identically regardless of the caller's working directory.
+    model, model_cfg = _load_hamer_from_root(load_hamer, checkpoint, hamer_root)
     model = model.to(device).eval()
 
     renderer = None

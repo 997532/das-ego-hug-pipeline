@@ -4,9 +4,10 @@
 Example
 -------
 python tools/extract_event_frames.py \
-  "processed/$EPISODE" \
-  --output-dir "event_samples/event_000_mouse" \
+  "artifacts/recordings/$EPISODE/processed" \
+  --output-dir "artifacts/events/event_000_object/workspace" \
   --frames 000990 001010 001020 001030 001050 001065 001075 001080 001085 001090 001095 001120 \
+  --depth-frames 000990 001010 001020 001030 001085 \
   --primary-grasp-frame 001085
 """
 
@@ -93,7 +94,7 @@ def main() -> None:
     parser.add_argument(
         "episode_dir",
         type=Path,
-        help="已完成校正和深度恢复的 processed/<EPISODE> 目录",
+        help="已完成校正和深度恢复的 recording processed 目录",
     )
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--camera", type=int, default=2)
@@ -104,6 +105,14 @@ def main() -> None:
         help="需要提取的六位帧号",
     )
     parser.add_argument(
+        "--depth-frames",
+        nargs="+",
+        default=None,
+        help=(
+            "需要复制深度的帧；默认复制全部 --frames。其他帧仍复制 RGB 和 Pose"
+        ),
+    )
+    parser.add_argument(
         "--event-id",
         default=None,
         help="事件 ID；默认使用输出目录名称",
@@ -111,7 +120,7 @@ def main() -> None:
     parser.add_argument(
         "--object-name",
         required=True,
-        help="目标物体名称，例如 mouse、notebook",
+        help="目标物体名称，例如 mouse、notebook、box",
     )
     parser.add_argument(
         "--hand",
@@ -151,6 +160,7 @@ def main() -> None:
     output_dir = args.output_dir.expanduser().resolve()
     camera = args.camera
     frames = _normalize_frame_list(args.frames)
+    depth_frames = _normalize_frame_list(args.depth_frames or args.frames)
     no_hand_frames = _normalize_frame_list(args.no_hand_frames)
     stable_grasp_candidates = _normalize_frame_list(
         args.stable_grasp_candidates
@@ -159,12 +169,26 @@ def main() -> None:
     approach_frame = _normalize_frame(args.approach_frame)
     contact_frame = _normalize_frame(args.contact_frame)
     object_motion_start = _normalize_frame(args.object_motion_start)
-    post_grasp_check_frame = _normalize_frame(
-        args.post_grasp_check_frame
-    )
+    post_grasp_check_frame = _normalize_frame(args.post_grasp_check_frame)
 
     if len(set(frames)) != len(frames):
         raise ValueError("帧号列表中存在重复项")
+    if len(set(depth_frames)) != len(depth_frames):
+        raise ValueError("深度帧号列表中存在重复项")
+    depth_outside_frames = sorted(set(depth_frames) - set(frames))
+    if depth_outside_frames:
+        raise ValueError(
+            f"以下 --depth-frames 未包含在 --frames 中: {depth_outside_frames}"
+        )
+    required_depth_frames = set(no_hand_frames)
+    if primary_grasp_frame is not None:
+        required_depth_frames.add(primary_grasp_frame)
+    missing_required_depth = sorted(required_depth_frames - set(depth_frames))
+    if missing_required_depth:
+        raise ValueError(
+            "--depth-frames 必须覆盖全部 --no-hand-frames 和 "
+            f"--primary-grasp-frame；缺少: {missing_required_depth}"
+        )
 
     role_frames = (
         no_hand_frames
@@ -202,27 +226,28 @@ def main() -> None:
     output_dir.mkdir(parents=True, exist_ok=True)
 
     copied: list[dict[str, str]] = []
+    depth_frame_set = set(depth_frames)
     for frame in frames:
         rgb_src = _find_rgb(rgb_dir, frame, camera)
-        depth_src = depth_dir / f"{frame}_camera{camera}.png"
         pose_src = pose_dir / f"{frame}_T_world_camera{camera}.npy"
 
         rgb_dst = output_dir / "rgb" / rgb_src.name
-        depth_dst = output_dir / "depth" / depth_src.name
         pose_dst = output_dir / "poses" / pose_src.name
 
         _copy_required(rgb_src, rgb_dst)
-        _copy_required(depth_src, depth_dst)
         _copy_required(pose_src, pose_dst)
 
-        copied.append(
-            {
-                "frame": frame,
-                "rgb": str(rgb_dst.relative_to(output_dir)),
-                "depth": str(depth_dst.relative_to(output_dir)),
-                "pose": str(pose_dst.relative_to(output_dir)),
-            }
-        )
+        copied_frame = {
+            "frame": frame,
+            "rgb": str(rgb_dst.relative_to(output_dir)),
+            "pose": str(pose_dst.relative_to(output_dir)),
+        }
+        if frame in depth_frame_set:
+            depth_src = depth_dir / f"{frame}_camera{camera}.png"
+            depth_dst = output_dir / "depth" / depth_src.name
+            _copy_required(depth_src, depth_dst)
+            copied_frame["depth"] = str(depth_dst.relative_to(output_dir))
+        copied.append(copied_frame)
 
     _copy_required(
         calib_path,
@@ -263,6 +288,7 @@ def main() -> None:
     )
 
     print(f"已提取 {len(frames)} 帧到：{output_dir}")
+    print(f"其中包含深度：{len(depth_frames)} 帧")
     print(f"标注草稿：{output_dir / 'annotation_draft.json'}")
     print(f"主抓取帧：{roles['primary_grasp_frame']}")
 

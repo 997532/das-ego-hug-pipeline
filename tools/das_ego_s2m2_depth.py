@@ -11,6 +11,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from typing import Optional
 
 import cv2
 import numpy as np
@@ -85,6 +86,28 @@ def _find_frames(rgb_dir: Path, left_camera: int) -> list[str]:
     return frames
 
 
+def _select_frames(
+    available_frames: list[str],
+    requested_frames: Optional[list[str]],
+) -> list[str]:
+    """Return validated frame IDs, preserving the user's requested order."""
+    if requested_frames is None:
+        return available_frames
+    frames = [str(frame).zfill(6) for frame in requested_frames]
+    if not frames:
+        raise ValueError("--frames must contain at least one frame ID")
+    if len(set(frames)) != len(frames):
+        raise ValueError(f"--frames contains duplicate frame IDs: {frames}")
+    available = set(available_frames)
+    missing = [frame for frame in frames if frame not in available]
+    if missing:
+        raise FileNotFoundError(
+            "requested frames are missing from the rectified RGB directory: "
+            + ", ".join(missing)
+        )
+    return frames
+
+
 def _image_path(rgb_dir: Path, frame: str, camera: int) -> Path:
     for extension in (".jpg", ".jpeg", ".png"):
         path = rgb_dir / f"{frame}_camera{camera}{extension}"
@@ -128,6 +151,7 @@ def generate_depth(
     occlusion_threshold: float = 0.5,
     allow_negative: bool = False,
     save_disparity: bool = False,
+    frames: Optional[list[str]] = None,
 ) -> int:
     import torch
 
@@ -163,7 +187,13 @@ def generate_depth(
     if save_disparity:
         disparity_dir.mkdir(parents=True, exist_ok=True)
 
-    frames = _find_frames(rgb_dir, left_camera)
+    available_frames = _find_frames(rgb_dir, left_camera)
+    frames = _select_frames(available_frames, frames)
+    if len(frames) != len(available_frames):
+        print(
+            f"selected {len(frames)} of {len(available_frames)} rectified "
+            f"frames: {' '.join(frames)}"
+        )
     stats = []
     for index, frame in enumerate(frames):
         left = _read_rgb(_image_path(rgb_dir, frame, left_camera))
@@ -222,6 +252,9 @@ def generate_depth(
         "max_depth_m": max_depth_m,
         "confidence_threshold": confidence_threshold,
         "occlusion_threshold": occlusion_threshold,
+        "available_frame_count": len(available_frames),
+        "selected_frame_count": len(frames),
+        "selected_frames": frames,
         "frames": stats,
     }
     (diagnostic_dir / "summary.json").write_text(json.dumps(summary, indent=2))
@@ -242,7 +275,20 @@ def main() -> None:
     parser.add_argument("--confidence-threshold", type=float, default=0.5)
     parser.add_argument("--occlusion-threshold", type=float, default=0.5)
     parser.add_argument("--allow-negative", action="store_true")
-    parser.add_argument("--save-disparity", action="store_true")
+    parser.add_argument(
+        "--save-disparity",
+        action="store_true",
+        help="save selected-frame float32 disparity arrays under s2m2/disparity",
+    )
+    parser.add_argument(
+        "--frames",
+        nargs="+",
+        default=None,
+        help=(
+            "only generate depth/disparity for these frame IDs; "
+            "default: process every rectified frame"
+        ),
+    )
     args = parser.parse_args()
     generate_depth(
         args.processed_dir,
@@ -257,6 +303,7 @@ def main() -> None:
         occlusion_threshold=args.occlusion_threshold,
         allow_negative=args.allow_negative,
         save_disparity=args.save_disparity,
+        frames=args.frames,
     )
 
 

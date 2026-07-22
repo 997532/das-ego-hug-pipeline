@@ -1,0 +1,19 @@
+repos:
+- repo: local
+  hooks:
+    - id: python-compile
+      name: python compile check
+      entry: python3 -m compileall -q src tools tests
+      language: system
+      pass_filenames: false
+    - id: project-layout-tests
+      name: project layout tests
+      entry: python3 -m unittest discover -s tests -v
+      language: system
+      pass_filenames: false
+- repo: https://github.com/astral-sh/ruff-pre-commit
+  rev: v0.14.6
+  hooks:
+    - id: ruff-check
+      args: [ --fix ]
+    - id: ruff-format

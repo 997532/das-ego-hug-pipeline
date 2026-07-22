@@ -1,51 +1,41 @@
-"""Console-script wrappers for the installed ``hug`` package."""
+"""Console entry points for the installed :mod:`hug` package.
 
-from __future__ import annotations
+Imports stay inside each function so ``hug --help`` style entry points do not
+eagerly initialize PyTorch, CUDA, MANO, or the visualization stack.
+"""
 
 
-def train() -> None:
+def _run(command) -> None:
     import tyro
-
-    from .train import main
-
-    tyro.cli(main)
-
-
-def infer() -> None:
-    import tyro
-
-    from .inference import main
-
-    tyro.cli(main)
-
-
-def prepare_inputs() -> None:
-    import tyro
-
-    from .prepare_inputs import main
-
-    tyro.cli(main)
-
-
-def visualize() -> None:
-    import tyro
-
-    from .visualize_predictions import visualize as command
 
     tyro.cli(command)
 
 
 def app() -> None:
-    import tyro
-
     from .app import app as command
 
-    tyro.cli(command)
+    _run(command)
 
 
-def compute_norm_stats() -> None:
-    import tyro
+def infer() -> None:
+    from .inference import main as command
 
-    from .utils.compute_norm_stats import main
+    _run(command)
 
-    tyro.cli(main)
+
+def prepare() -> None:
+    from .prepare_inputs import main as command
+
+    _run(command)
+
+
+def train() -> None:
+    from .train import main as command
+
+    _run(command)
+
+
+def visualize() -> None:
+    from .visualize_predictions import visualize as command
+
+    _run(command)

@@ -10,13 +10,14 @@ import yaml
 
 try:
     from tools._common import normalize_frame_id, normalize_frame_ids
-except ModuleNotFoundError:  # direct execution
+except ModuleNotFoundError:  # direct execution from tools/
     from _common import normalize_frame_id, normalize_frame_ids
 
 
 @dataclass(frozen=True)
 class EventFrames:
     all: list[str]
+    depth: list[str]
     no_hand: list[str]
     stable_grasp_candidates: list[str]
     primary_grasp: str
@@ -45,6 +46,9 @@ class EventConfig:
     mask_method: str
     mask_prompt: str | None
     mask_output_dir: Path
+    mask_score_threshold: float | None
+    mask_binary_threshold: float | None
+    mask_keep_largest_component: bool
     pose_validation_source: str | None
     pose_validation_targets: list[str]
     static_point_uv: tuple[float, float] | None
@@ -76,9 +80,20 @@ def _optional_frame(value: Any) -> str | None:
     return None if value in (None, "") else normalize_frame_id(value)
 
 
+def _optional_probability(value: Any, field: str) -> float | None:
+    if value is None:
+        return None
+    parsed = float(value)
+    if not 0.0 <= parsed <= 1.0:
+        raise ValueError(f"{field} 必须位于 [0, 1]")
+    return parsed
+
+
 def load_event_config(path: Path, *, repo_root: Path | None = None) -> EventConfig:
     """Load and validate an event pipeline configuration."""
     source_path = path.expanduser().resolve()
+    if not source_path.is_file():
+        raise FileNotFoundError(f"事件配置不存在: {source_path}")
     raw = yaml.safe_load(source_path.read_text(encoding="utf-8"))
     root = _mapping(raw, "root")
 
@@ -107,6 +122,7 @@ def load_event_config(path: Path, *, repo_root: Path | None = None) -> EventConf
     camera = int(event.get("camera", 2))
 
     all_frames = normalize_frame_ids(_required(frame_raw, "all", "frames"))
+    depth_frames = normalize_frame_ids(frame_raw.get("depth", all_frames))
     no_hand = normalize_frame_ids(_required(frame_raw, "no_hand", "frames"))
     candidates = normalize_frame_ids(
         _required(frame_raw, "stable_grasp_candidates", "frames")
@@ -116,12 +132,15 @@ def load_event_config(path: Path, *, repo_root: Path | None = None) -> EventConf
     )
     if not all_frames:
         raise ValueError("frames.all 不能为空")
+    if not depth_frames:
+        raise ValueError("frames.depth 不能为空")
     if not no_hand:
         raise ValueError("frames.no_hand 不能为空")
     if not candidates:
         raise ValueError("frames.stable_grasp_candidates 不能为空")
     frames = EventFrames(
         all=all_frames,
+        depth=depth_frames,
         no_hand=no_hand,
         stable_grasp_candidates=candidates,
         primary_grasp=primary,
@@ -147,15 +166,24 @@ def load_event_config(path: Path, *, repo_root: Path | None = None) -> EventConf
         raise ValueError(f"以下角色帧未包含在 frames.all 中: {missing}")
     if primary not in candidates:
         raise ValueError("frames.primary_grasp 必须属于 stable_grasp_candidates")
+    depth_outside_all = sorted(set(depth_frames) - set(all_frames))
+    if depth_outside_all:
+        raise ValueError(
+            f"frames.depth 中存在未包含在 frames.all 的帧: {depth_outside_all}"
+        )
 
     episode_dir = _resolve_path(
         _required(paths, "episode_dir", "paths"), resolved_repo
     )
     event_dir = _resolve_path(
-        paths.get("event_dir", f"event_samples/{event_id}"), resolved_repo
+        paths.get(
+            "event_dir", f"artifacts/events/{event_id}/workspace"
+        ),
+        resolved_repo,
     )
     dataset_dir = _resolve_path(
-        paths.get("dataset_dir", f"data/das_hug/{event_id}"), resolved_repo
+        paths.get("dataset_dir", f"artifacts/events/{event_id}/dataset"),
+        resolved_repo,
     )
     pose_txt_raw = paths.get("pose_txt")
     pose_txt = (
@@ -174,9 +202,7 @@ def load_event_config(path: Path, *, repo_root: Path | None = None) -> EventConf
 
     method = str(mask.get("method", "manual"))
     if method not in {"manual", "sam3_image", "sam3_video"}:
-        raise ValueError(
-            "mask.method 必须是 manual、sam3_image 或 sam3_video"
-        )
+        raise ValueError("mask.method 必须是 manual、sam3_image 或 sam3_video")
     prompt = mask.get("text_prompt")
     if method.startswith("sam3") and not prompt:
         raise ValueError(f"mask.method={method} 时必须提供 mask.text_prompt")
@@ -188,6 +214,15 @@ def load_event_config(path: Path, *, repo_root: Path | None = None) -> EventConf
     mask_output_dir = _resolve_path(
         mask.get("output_dir", event_dir / default_mask_folder), resolved_repo
     )
+    mask_score_threshold = _optional_probability(
+        mask.get("score_threshold"), "mask.score_threshold"
+    )
+    mask_binary_threshold = _optional_probability(
+        mask.get("binary_threshold"), "mask.binary_threshold"
+    )
+    mask_keep_largest_component = bool(
+        mask.get("keep_largest_component", False)
+    )
 
     validation_source = _optional_frame(pose_validation.get("source_frame"))
     validation_targets = normalize_frame_ids(
@@ -197,9 +232,16 @@ def load_event_config(path: Path, *, repo_root: Path | None = None) -> EventConf
         raise ValueError("pose_validation.target_frames 不能为空")
     if validation_source is not None and validation_source not in all_frames:
         raise ValueError("pose_validation.source_frame 必须属于 frames.all")
-    missing_validation_targets = sorted(
-        set(validation_targets) - set(all_frames)
-    )
+    required_depth_frames = set(no_hand + [primary])
+    if validation_source is not None:
+        required_depth_frames.add(validation_source)
+    missing_required_depth = sorted(required_depth_frames - set(depth_frames))
+    if missing_required_depth:
+        raise ValueError(
+            "frames.depth 必须覆盖全部 no_hand、primary_grasp 和 "
+            f"pose_validation.source_frame；缺少: {missing_required_depth}"
+        )
+    missing_validation_targets = sorted(set(validation_targets) - set(all_frames))
     if missing_validation_targets:
         raise ValueError(
             "pose_validation.target_frames 中存在未提取帧: "
@@ -216,9 +258,7 @@ def load_event_config(path: Path, *, repo_root: Path | None = None) -> EventConf
         condition.get("reference_frame", no_hand[-1])
     )
     if condition_reference_frame not in no_hand:
-        raise ValueError(
-            "condition.reference_frame 必须属于 frames.no_hand"
-        )
+        raise ValueError("condition.reference_frame 必须属于 frames.no_hand")
 
     return EventConfig(
         source_path=source_path,
@@ -238,6 +278,9 @@ def load_event_config(path: Path, *, repo_root: Path | None = None) -> EventConf
         mask_method=method,
         mask_prompt=str(prompt) if prompt is not None else None,
         mask_output_dir=mask_output_dir,
+        mask_score_threshold=mask_score_threshold,
+        mask_binary_threshold=mask_binary_threshold,
+        mask_keep_largest_component=mask_keep_largest_component,
         pose_validation_source=validation_source,
         pose_validation_targets=validation_targets,
         static_point_uv=static_point_uv,

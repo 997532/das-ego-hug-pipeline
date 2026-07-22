@@ -1,0 +1,66 @@
+# Copy this file to configs/events/<event-id>.yaml and replace every
+# REPLACE_* value and example frame ID after reviewing the rectified videos.
+version: 1
+
+event:
+  id: REPLACE_EVENT_ID
+  object_name: REPLACE_OBJECT_NAME
+  hand: right
+  camera: 2
+  notes: Describe the grasp and any frame-selection assumptions.
+
+paths:
+  # Recording-level input. All event outputs are derived from event.id:
+  #   artifacts/events/<event.id>/workspace
+  #   artifacts/events/<event.id>/dataset
+  episode_dir: artifacts/recordings/REPLACE_EPISODE/processed
+  pose_txt: rawdata/data/output/REPLACE_EPISODE/pose.txt
+  hamer_root: /home/wfs/hamer
+  # hamer_checkpoint: /home/wfs/hamer/_DATA/hamer_ckpts/checkpoints/hamer.ckpt
+  sam3_model_dir: local_models/sam3
+
+frames:
+  # Every role frame below must also appear in this list. Use six digits.
+  all: ["000100", "000110", "000120", "000130", "000140", "000150"]
+  # Only these frames need depth. Must cover no_hand, primary_grasp and the
+  # pose-validation source; the remaining frames keep RGB and Pose only.
+  depth: ["000100", "000110", "000140"]
+  # Hand absent; these become HUG input samples.
+  no_hand: ["000100", "000110"]
+  approach: "000120"
+  contact: "000130"
+  # Hand and object both clear; HaMeR runs on all candidates.
+  stable_grasp_candidates: ["000130", "000140"]
+  # Must be one of stable_grasp_candidates.
+  primary_grasp: "000140"
+  object_motion_start: "000150"
+  post_grasp_check: null
+
+alignment:
+  max_adjust_rotation_deg: 15.0
+
+pose_validation:
+  # A frame with valid depth and a visible static background point.
+  source_frame: "000110"
+  target_frames: ["000130", "000140"]
+  # null opens an interactive point selector; otherwise use [u, v].
+  static_point_uv: null
+
+condition:
+  # Must be one of frames.no_hand.
+  reference_frame: "000110"
+
+mask:
+  # manual, sam3_image, or sam3_video
+  method: manual
+  # Required only for sam3_image/sam3_video.
+  # text_prompt: REPLACE_TEXT_PROMPT
+  # Optional SAM 3 image settings. CLI flags can override thresholds for one run.
+  # score_threshold: 0.25
+  # binary_threshold: 0.50
+  # keep_largest_component: true
+  # output_dir is optional. By default it is stored under this event's
+  # artifacts/events/<event.id>/workspace directory.
+
+packaging:
+  crop_size: 1200

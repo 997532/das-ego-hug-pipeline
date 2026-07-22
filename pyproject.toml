@@ -3,60 +3,57 @@ requires = ["setuptools>=61.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "das-ego-hug-pipeline"
-version = "0.2.0"
-description = "DAS-Ego RGB-D grasp data conversion and Human Universal Grasping tools"
+name = "hug"
+version = "0.1.0"
+description = "Human Universal Grasping"
 readme = "README.md"
 requires-python = ">=3.10"
-license = {file = "LICENSE"}
-keywords = ["egocentric", "grasping", "rgb-d", "mano", "robotics"]
+license = { file = "LICENSE" }
+authors = [{ name = "HUG contributors" }]
 dependencies = [
-    "numpy>=1.26",
-    "opencv-python",
-    "Pillow",
-    "PyYAML",
-    "scipy",
-    "rich",
+    "huggingface-hub",
+    "nbformat>=4.2.0",
+    "numpy",
     "omegaconf",
+    "opencv-python",
+    "pillow",
+    "plotly",
+    "pyyaml",
+    "rich",
+    "roma",
     "safetensors",
     "tyro",
+    "viser",
 ]
 
 [project.optional-dependencies]
-model = [
-    "torch",
-    "torchvision",
-    "transformers",
-    "roma",
-    "viser",
-    "plotly",
-    "nbformat>=4.2.0",
-]
-sam3 = [
-    "torch",
-    "transformers",
-    "huggingface-hub",
-]
-recording = [
-    "mcap",
-    "protobuf",
-]
 dev = [
-    "pytest>=8",
-    "ruff>=0.6",
-    "pre-commit",
+    "pre-commit>=3.7",
+    "pytest>=8.0",
+    "ruff>=0.14.6",
 ]
-
-[project.urls]
-Repository = "https://github.com/997532/das-ego-hug-pipeline"
+das-ego = [
+    "einops",
+    "gdown",
+    "mcap",
+    "pandas",
+    "protobuf",
+    "pyrender",
+    "pytorch-lightning",
+    "scikit-image",
+    "scipy",
+    "smplx==0.1.28",
+    "timm",
+    "transformers",
+    "yacs",
+]
 
 [project.scripts]
-hug-train = "hug.cli:train"
-hug-infer = "hug.cli:infer"
-hug-prepare-inputs = "hug.cli:prepare_inputs"
-hug-visualize = "hug.cli:visualize"
 hug-app = "hug.cli:app"
-hug-compute-norm-stats = "hug.cli:compute_norm_stats"
+hug-infer = "hug.cli:infer"
+hug-prepare = "hug.cli:prepare"
+hug-train = "hug.cli:train"
+hug-visualize = "hug.cli:visualize"
 
 [tool.setuptools]
 packages = [
@@ -65,7 +62,6 @@ packages = [
     "hug.models",
     "hug.utils",
 ]
-include-package-data = true
 
 [tool.setuptools.package-dir]
 hug = "src"
@@ -73,22 +69,26 @@ hug = "src"
 "hug.models" = "src/models"
 "hug.utils" = "src/utils"
 
-[tool.setuptools.data-files]
-"share/das-ego-hug-pipeline/assets" = [
-    "assets/mano_rhand_mesh_faces.npy",
-    "assets/mano_rhand_shape.npy",
-    "assets/norm_stats.json",
-]
-
-[tool.pytest.ini_options]
-testpaths = ["tests"]
-addopts = "-ra"
-
 [tool.ruff]
 target-version = "py310"
 line-length = 88
-exclude = ["assets/mano"]
+extend-exclude = [
+    "archive",
+    "event_samples",
+    "local_models",
+    "notebook_video_sam3_masks",
+    "outputs",
+    "processed",
+    "raw_episodes",
+    "rawdata",
+]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP"]
-ignore = ["E501"]
+# Start with correctness checks that the existing research code can satisfy
+# without a repository-wide formatting rewrite. Formatting remains available
+# through `make format` and the pre-commit hooks.
+select = ["E4", "E7", "E9", "F"]
+
+[tool.pytest.ini_options]
+addopts = "-ra"
+testpaths = ["tests"]

@@ -1,0 +1,11 @@
+* text=auto eol=lf
+
+*.gif binary
+*.jpg binary
+*.jpeg binary
+*.npy binary
+*.npz binary
+*.pkl binary
+*.png binary
+*.safetensors binary
+*.webp binary

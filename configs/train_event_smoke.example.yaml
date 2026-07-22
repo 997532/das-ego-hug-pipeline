@@ -1,11 +1,11 @@
 trainer:
   seed: 42
-  output_dir: outputs/event_000_mouse_smoke
+  output_dir: outputs/REPLACE_EVENT_ID_smoke
 
   data:
-    train_dataset_path: data/das_hug/event_000_mouse
-    # 过拟合测试故意让验证集与训练集相同，仅用于检查模型能否记住 4 个样本。
-    val_dataset_path: data/das_hug/event_000_mouse
+    train_dataset_path: artifacts/events/REPLACE_EVENT_ID/dataset
+    # Smoke 只验证训练链；验证集暂时复用同一批样本。
+    val_dataset_path: artifacts/events/REPLACE_EVENT_ID/dataset
     train_samples_filename: samples.txt
     val_samples_filename: samples.txt
     num_workers: 0
@@ -17,53 +17,41 @@ trainer:
     use_depth: true
     use_2d_point: false
     use_pointpainting: true
-
     encoder_name: facebook/dinov2-with-registers-base
     image_size: 224
     patch_grid_size: 16
     n_patches: 256
-
     pcl_width: 64
     pcl_blocks: [1, 2, 1, 1]
     pcl_sa_radii: [0.025, 0.05, 0.10, 0.20]
     pcl_use_rgb: true
     pcl_crop_radius: 0.3
-
     d_mano: 99
     d_fusion: 1024
     fusion_layers: 4
     fusion_heads: 8
-
     d_model: 512
     flow_layers: 6
     flow_heads: 8
-
-    # 小样本记忆测试关闭 dropout。
     dropout: 0.0
     fourier_scale: 1.0
     sampling_steps: 50
 
   train:
-    # 当前数据集正好 4 条；train.py 使用 drop_last=True，因此不能设为大于 4。
-    batch_size: 4
+    # 复制模板后替换为 min(样本数, 4)，必须至少为 1。
+    batch_size: REPLACE_BATCH_SIZE
     steps: 20
-
-    # 第一轮保持仓库默认学习率，只缩短 warmup。
     lr: 1.0e-4
     pointnext_lr: 4.0e-4
     weight_decay: 0.0
     grad_clip: 1.0
     warmup_steps: 5
     precision: bf16
-
     lambda_v: 1.0
     lambda_3d: 20.0
-
     log_every: 1
     val_every: 10
     val_batches: 1
     checkpoint_every: 20
     keep_last: true
-
-    # 使用仓库正式统计量，避免仅 4 条高度相似样本产生退化标准差。
     norm_stats_path: assets/norm_stats.json

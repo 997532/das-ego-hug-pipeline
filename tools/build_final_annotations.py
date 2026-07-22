@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate final_annotations.json for a DAS-Ego grasp event.
+"""Generate final_annotations.json for event_000_mouse.
 
 The condition point is selected from the interior of a hand-free object mask,
 unprojected with aligned depth into the reference camera, transformed to world
@@ -179,35 +179,24 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("event_dir", type=Path)
     parser.add_argument("--camera", type=int, default=2)
-    parser.add_argument(
-        "--reference-frame",
-        required=True,
-        help="用于选择 condition point 的无手参考帧",
-    )
-    parser.add_argument(
-        "--grasp-frame",
-        required=True,
-        help="稳定抓取帧",
-    )
+    parser.add_argument("--reference-frame", default="001030")
+    parser.add_argument("--grasp-frame", default="001085")
     parser.add_argument(
         "--source-frames",
         nargs="+",
-        required=True,
-        help="用于生成 HUG 输入的无手帧",
+        default=["000990", "001010", "001020", "001030"],
     )
     parser.add_argument("--crop-size", type=int, default=1200)
     parser.add_argument("--erosion-size", type=int, default=11)
     parser.add_argument("--depth-tolerance-mm", type=float, default=25.0)
     parser.add_argument("--membership-dilation", type=int, default=7)
-    parser.add_argument(
-        "--object-name",
-        required=True,
-        help="目标物体名称，例如 mouse、notebook",
-    )
+    parser.add_argument("--object-name", default="mouse")
     parser.add_argument(
         "--mano-fit",
-        required=True,
-        help="相对于事件目录或绝对路径的 HUG 兼容 MANO 拟合文件",
+        default=(
+            "mano_candidates/001085/metric_alignment_multijoint/"
+            "metric_fit_multijoint.npz"
+        ),
     )
     parser.add_argument("--pose-dir", type=Path, default=None)
     parser.add_argument("--mask-dir", type=Path, default=None)

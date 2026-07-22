@@ -26,9 +26,9 @@ Mask contract:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
-import sys
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -42,14 +42,14 @@ import torch
 from PIL import Image
 
 try:
-    from tools._common import sha256_file
-except ModuleNotFoundError:  # direct execution: python tools/<script>.py
-    from _common import sha256_file
+    import transformers
+    from transformers import Sam3VideoModel, Sam3VideoProcessor
+except ImportError as exc:  # pragma: no cover - depends on user's environment
+    raise ImportError(
+        "当前 transformers 不包含 Sam3VideoModel/Sam3VideoProcessor。"
+        "请升级到支持 SAM 3 Video 的版本。"
+    ) from exc
 
-try:
-    from tools._sam3_common import largest_component, resolve_device
-except ModuleNotFoundError:  # direct execution
-    from _sam3_common import largest_component, resolve_device
 
 VIDEO_SUFFIXES = {".mp4", ".avi", ".mov", ".mkv", ".webm", ".m4v"}
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
@@ -91,6 +91,14 @@ class FrameObjects:
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def _atomic_write_json(path: Path, value: dict[str, Any]) -> None:
@@ -191,6 +199,16 @@ def _mask_stats(mask: np.ndarray) -> dict[str, Any]:
     return stats
 
 
+def _largest_component(mask: np.ndarray) -> np.ndarray:
+    binary = (mask > 0).astype(np.uint8)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(binary, connectivity=8)
+    if count <= 1:
+        return mask
+    areas = stats[1:, cv2.CC_STAT_AREA]
+    label = 1 + int(np.argmax(areas))
+    return (labels == label).astype(np.uint8) * 255
+
+
 def _depth_stats(depth_path: Path | None, mask: np.ndarray) -> dict[str, Any]:
     if depth_path is None or not depth_path.is_file():
         return {"available": False, "path": str(depth_path) if depth_path else None}
@@ -258,6 +276,14 @@ def _comparison(prediction: np.ndarray, reference_path: Path | None) -> dict[str
         "precision": float(intersection / pred_count) if pred_count else 0.0,
         "recall": float(intersection / ref_count) if ref_count else 0.0,
     }
+
+
+def _resolve_device(value: str) -> torch.device:
+    if value == "auto":
+        return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    if value == "cuda" and not torch.cuda.is_available():
+        raise RuntimeError("指定了 --device cuda，但当前 CUDA 不可用")
+    return torch.device(value)
 
 
 def _resolve_dtype(value: str, device: torch.device) -> torch.dtype:
@@ -724,15 +750,6 @@ def main() -> None:
     if not model_dir.is_dir():
         raise FileNotFoundError(f"SAM3 模型目录不存在: {model_dir}")
 
-    try:
-        import transformers
-        from transformers import Sam3VideoModel, Sam3VideoProcessor
-    except ImportError as exc:
-        raise ImportError(
-            "当前 transformers 不包含 Sam3VideoModel/Sam3VideoProcessor；"
-            "请安装支持 SAM 3 Video 的 Transformers 版本。"
-        ) from exc
-
     records, source_fps, event_dir, input_kind = _load_input(
         input_path=input_path,
         camera=args.camera,
@@ -775,7 +792,7 @@ def main() -> None:
     else:
         manual_mask_dir = None
 
-    device = resolve_device(args.device)
+    device = _resolve_device(args.device)
     dtype = _resolve_dtype(args.dtype, device)
     if args.inference_state_device == "cuda" and not torch.cuda.is_available():
         raise RuntimeError("--inference-state-device cuda 需要可用 CUDA")
@@ -930,7 +947,7 @@ def main() -> None:
                 selected_track_id=selected_track_id,
             )
             if args.keep_largest_component and np.any(mask):
-                mask = largest_component(mask)
+                mask = _largest_component(mask)
 
             is_empty = not np.any(mask)
             if is_empty:
@@ -1002,11 +1019,11 @@ def main() -> None:
                 **_mask_stats(mask),
                 "depth": _depth_stats(depth_path, mask),
                 "manual_comparison": _comparison(mask, manual_path),
-                "mask_sha256": sha256_file(mask_path),
+                "mask_sha256": _sha256(mask_path),
             }
             source_file = Path(record.source_path)
             if source_file.is_file():
-                frame_report["rgb_sha256"] = sha256_file(source_file)
+                frame_report["rgb_sha256"] = _sha256(source_file)
 
             report["frames"][record.frame_id] = frame_report
             _atomic_write_json(report_path, report)

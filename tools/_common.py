@@ -1,9 +1,4 @@
-"""Shared helpers used by the standalone pipeline tools.
-
-This module deliberately has no heavy third-party dependencies so it can be
-imported by validation and annotation utilities before CUDA/model libraries are
-available.
-"""
+"""Shared lightweight helpers for standalone pipeline tools."""
 
 from __future__ import annotations
 

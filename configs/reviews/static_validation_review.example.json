@@ -1,8 +1,11 @@
 {
   "verdict": "pending",
-  "pose_dir": "/absolute/path/to/event/poses_official_candidate",
-  "source_frame": "001790",
-  "reviewed_frames": ["001870", "001880", "001890"],
+  "pose_dir": "/ABSOLUTE/PATH/TO/artifacts/events/EVENT_ID/workspace/poses_official_candidate",
+  "source_frame": "000110",
+  "reviewed_target_frames": [
+    "000130",
+    "000140"
+  ],
   "reviewer": "",
-  "notes": "Set verdict to pass only after every projected marker remains on the same static physical point."
+  "notes": "Set verdict to pass only after every static-point overlay stays on the same physical scene point."
 }

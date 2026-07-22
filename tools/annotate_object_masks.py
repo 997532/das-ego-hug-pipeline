@@ -10,6 +10,7 @@ provided.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 from typing import Any
@@ -18,10 +19,23 @@ import cv2
 import numpy as np
 
 
-try:
-    from tools._common import atomic_write_json, find_rgb, resolve_event_frames, sha256_file
-except ModuleNotFoundError:  # direct execution: python tools/<script>.py
-    from _common import atomic_write_json, find_rgb, resolve_event_frames, sha256_file
+DEFAULT_FRAMES = ("000990", "001010", "001020", "001030")
+
+
+def _find_rgb(event_dir: Path, frame: str, camera: int) -> Path:
+    for suffix in (".jpg", ".jpeg", ".png"):
+        path = event_dir / "rgb" / f"{frame}_camera{camera}{suffix}"
+        if path.is_file():
+            return path
+    raise FileNotFoundError(f"找不到 frame={frame} camera={camera} 的 RGB")
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def _mask_stats(mask: np.ndarray) -> dict[str, Any]:
@@ -100,24 +114,15 @@ def _annotate(image: np.ndarray, frame: str) -> tuple[np.ndarray, list[list[int]
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("event_dir", type=Path)
-    parser.add_argument(
-        "--frames",
-        nargs="+",
-        default=None,
-        help=(
-            "待处理帧；省略时读取 annotation_draft.json 中的 "
-            "roles.no_hand_frames"
-        ),
-    )
+    parser.add_argument("--frames", nargs="+", default=list(DEFAULT_FRAMES))
     parser.add_argument("--camera", type=int, default=2)
     parser.add_argument("--output-dir", type=Path, default=None)
     parser.add_argument("--overwrite", action="store_true")
     args = parser.parse_args()
 
-    event_dir = args.event_dir.expanduser().resolve()
-    frames = resolve_event_frames(event_dir, args.frames)
+    event_dir = args.event_dir.resolve()
     output_dir = (
-        args.output_dir.expanduser().resolve()
+        args.output_dir.resolve()
         if args.output_dir is not None
         else event_dir / "object_masks_manual_candidate"
     )
@@ -135,8 +140,8 @@ def main() -> None:
             report["frames"].update(old["frames"])
 
     try:
-        for frame in frames:
-            rgb_path = find_rgb(event_dir, frame, args.camera)
+        for frame in map(str, args.frames):
+            rgb_path = _find_rgb(event_dir, frame, args.camera)
             mask_path = output_dir / f"{frame}_camera{args.camera}.png"
             if mask_path.is_file() and not args.overwrite:
                 mask = cv2.imread(str(mask_path), cv2.IMREAD_GRAYSCALE)
@@ -147,7 +152,7 @@ def main() -> None:
                     "mask": str(mask_path),
                     "status": "existing",
                     **_mask_stats(mask),
-                    "mask_sha256": sha256_file(mask_path),
+                    "mask_sha256": _sha256(mask_path),
                 }
                 print(f"skip existing: {mask_path}")
                 continue
@@ -164,16 +169,22 @@ def main() -> None:
                 "status": "annotated",
                 "polygon_xy": polygon,
                 **_mask_stats(mask),
-                "rgb_sha256": sha256_file(rgb_path),
-                "mask_sha256": sha256_file(mask_path),
+                "rgb_sha256": _sha256(rgb_path),
+                "mask_sha256": _sha256(mask_path),
             }
-            atomic_write_json(report_path, report)
+            report_path.write_text(
+                json.dumps(report, indent=2, ensure_ascii=False) + "\n",
+                encoding="utf-8",
+            )
             print(f"saved: {mask_path}")
     except KeyboardInterrupt:
         print("annotation stopped; completed masks were preserved")
     finally:
         cv2.destroyAllWindows()
-        atomic_write_json(report_path, report)
+        report_path.write_text(
+            json.dumps(report, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
         print(f"report: {report_path}")
 
 

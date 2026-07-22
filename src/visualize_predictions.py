@@ -59,15 +59,14 @@ def visualize(
         num_samples: Number of random samples to load. Ignored if sample_name is set.
         share: Generate shareable Viser URL.
     """
-    server = viser.ViserServer(port=port, verbose=False)
-    server.gui.configure_theme(dark_mode=True)
-    if share:
-        server.request_share_url()
-
     grasp_dir = dataset_path
     pred_dir = dataset_path / "grasp_pred"
     image_original_dir = dataset_path / "image_original"
-    has_preds = pred_dir.exists()
+    if not pred_dir.is_dir():
+        raise FileNotFoundError(
+            f"prediction directory not found: {pred_dir}. "
+            "Run python -m src.inference first."
+        )
 
     # Collect sample names from grasp_pred/ directory
     if sample_name is not None and sample_name.endswith(".txt"):
@@ -86,6 +85,24 @@ def visualize(
             sample_names = sorted(random.sample(all_samples, num_samples))
         else:
             sample_names = all_samples
+
+    if not sample_names:
+        raise FileNotFoundError(f"no prediction pkl files found in {pred_dir}")
+    missing_predictions = [
+        name for name in sample_names if not (pred_dir / f"{name}.pkl").is_file()
+    ]
+    if missing_predictions:
+        preview = ", ".join(missing_predictions[:5])
+        suffix = " ..." if len(missing_predictions) > 5 else ""
+        raise FileNotFoundError(
+            f"missing {len(missing_predictions)} prediction(s) in {pred_dir}: "
+            f"{preview}{suffix}. Run inference for the same samples first."
+        )
+
+    server = viser.ViserServer(port=port, verbose=False)
+    server.gui.configure_theme(dark_mode=True)
+    if share:
+        server.request_share_url()
 
     state = {"current_idx": 0, "scene_handles": []}
     server.scene.set_up_direction("-y")
@@ -197,9 +214,7 @@ def visualize(
         src_stem = re.sub(r"_\d{8}_\d{6}_\d{3}$", "", name)
         src_path = grasp_dir / f"{src_stem}.pkl"
         pred_path = pred_dir / f"{name}.pkl"
-        pred_data = (
-            load_grasp_pkl(pred_path) if has_preds and pred_path.exists() else None
-        )
+        pred_data = load_grasp_pkl(pred_path)
         if src_path.exists():
             data = load_grasp_pkl(src_path)
         elif pred_data is not None:
@@ -535,4 +550,10 @@ def visualize(
 
 
 if __name__ == "__main__":
-    tyro.cli(visualize)
+    try:
+        tyro.cli(visualize)
+    except KeyboardInterrupt:
+        console.print("\n[yellow]Visualization server stopped.[/yellow]")
+    except FileNotFoundError as exc:
+        console.print(f"[red]Error: {exc}[/red]")
+        raise SystemExit(2) from None

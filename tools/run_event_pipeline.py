@@ -10,7 +10,6 @@ explicit and are never marked as passed automatically.
 from __future__ import annotations
 
 import argparse
-import json
 import shlex
 import subprocess
 import sys
@@ -37,6 +36,33 @@ class Stage:
     overwrite_flag: str | None = None
 
 
+@dataclass(frozen=True)
+class MaskRuntime:
+    """Effective Mask settings after applying optional CLI overrides."""
+
+    method: str
+    output_dir: Path
+    prompt: str | None
+    model_dir: Path
+    source: str
+    device: str
+    dtype: str
+    score_threshold: float | None
+    binary_threshold: float | None
+    selection: str
+    object_id: int | None
+    keep_largest_component: bool
+    fail_on_empty: bool
+
+
+MASK_METHODS = ("manual", "sam3_image", "sam3_video")
+MASK_OUTPUT_DIR_NAMES = {
+    "manual": "object_masks_manual_candidate",
+    "sam3_image": "object_masks_sam3_candidate",
+    "sam3_video": "object_masks_sam3_video_candidate",
+}
+
+
 def _python(repo_root: Path, script: str, *args: object) -> list[str]:
     return [sys.executable, str(repo_root / "tools" / script), *map(str, args)]
 
@@ -46,7 +72,87 @@ def _append_optional(command: list[str], flag: str, value: object | None) -> Non
         command.extend([flag, str(value)])
 
 
-def _build_stages(config: EventConfig) -> list[Stage]:
+def _append_switch(command: list[str], flag: str, enabled: bool) -> None:
+    if enabled:
+        command.append(flag)
+
+
+def _resolve_cli_path(repo_root: Path, value: Path | str) -> Path:
+    path = Path(value).expanduser()
+    if not path.is_absolute():
+        path = repo_root / path
+    return path.resolve()
+
+
+def _resolve_mask_runtime(config: EventConfig, args: argparse.Namespace) -> MaskRuntime:
+    requested_method = args.mask_method
+    if requested_method == "config":
+        method = config.mask_method
+        source = "yaml"
+    elif requested_method == "auto":
+        method = "sam3_video"
+        source = "cli:auto->sam3_video"
+    else:
+        method = requested_method
+        source = "cli"
+
+    if method not in MASK_METHODS:
+        raise ValueError(
+            f"不支持的 Mask 方法: {method}; 可选: {list(MASK_METHODS)}"
+        )
+
+    if args.mask_output_dir is not None:
+        output_dir = _resolve_cli_path(config.repo_root, args.mask_output_dir)
+    elif requested_method == "config":
+        # Preserve the historical YAML-driven behavior exactly.
+        output_dir = Path(config.mask_output_dir)
+    else:
+        # Runtime overrides use method-specific directories so that manual and
+        # automatic candidates never overwrite one another accidentally.
+        output_dir = config.event_dir / MASK_OUTPUT_DIR_NAMES[method]
+
+    prompt = (
+        args.mask_prompt
+        if args.mask_prompt is not None
+        else getattr(config, "mask_prompt", None)
+    )
+    configured_model_dir = getattr(config, "sam3_model_dir", None)
+    if args.mask_model_dir is not None:
+        model_dir = _resolve_cli_path(config.repo_root, args.mask_model_dir)
+    elif configured_model_dir is not None:
+        model_dir = Path(configured_model_dir)
+    else:
+        model_dir = config.repo_root / "local_models" / "sam3"
+
+    return MaskRuntime(
+        method=method,
+        output_dir=output_dir,
+        prompt=prompt,
+        model_dir=model_dir,
+        source=source,
+        device=args.mask_device,
+        dtype=args.mask_dtype,
+        score_threshold=(
+            args.mask_score_threshold
+            if args.mask_score_threshold is not None
+            else config.mask_score_threshold
+        ),
+        binary_threshold=(
+            args.mask_binary_threshold
+            if args.mask_binary_threshold is not None
+            else config.mask_binary_threshold
+        ),
+        selection=args.mask_selection,
+        object_id=args.mask_object_id,
+        keep_largest_component=(
+            args.mask_keep_largest_component
+            or config.mask_keep_largest_component
+        ),
+        fail_on_empty=args.mask_fail_on_empty,
+    )
+
+
+def _build_stages(config: EventConfig, mask_runtime: MaskRuntime) -> list[Stage]:
     event = config.event_dir
     grasp = config.frames.primary_grasp
     metric_dir = event / "mano_candidates" / grasp / "metric_alignment_multijoint"
@@ -66,6 +172,8 @@ def _build_stages(config: EventConfig) -> list[Stage]:
         config.camera,
         "--frames",
         *config.frames.all,
+        "--depth-frames",
+        *config.frames.depth,
         "--event-id",
         config.event_id,
         "--object-name",
@@ -166,7 +274,7 @@ def _build_stages(config: EventConfig) -> list[Stage]:
         propagation_dir,
     )
 
-    if config.mask_method == "manual":
+    if mask_runtime.method == "manual":
         mask = _python(
             config.repo_root,
             "annotate_object_masks.py",
@@ -176,23 +284,33 @@ def _build_stages(config: EventConfig) -> list[Stage]:
             "--frames",
             *config.frames.no_hand,
             "--output-dir",
-            config.mask_output_dir,
+            mask_runtime.output_dir,
         )
-    elif config.mask_method == "sam3_image":
+    elif mask_runtime.method == "sam3_image":
         mask = _python(
             config.repo_root,
             "annotate_object_masks_sam3.py",
             event,
             "--model-dir",
-            config.sam3_model_dir,
-            "--text-prompt",
-            config.mask_prompt,
+            mask_runtime.model_dir,
             "--camera",
             config.camera,
             "--frames",
             *config.frames.no_hand,
             "--output-dir",
-            config.mask_output_dir,
+            mask_runtime.output_dir,
+            "--device",
+            mask_runtime.device,
+            "--dtype",
+            mask_runtime.dtype,
+        )
+        _append_optional(mask, "--text-prompt", mask_runtime.prompt)
+        _append_optional(mask, "--threshold", mask_runtime.score_threshold)
+        _append_optional(mask, "--mask-threshold", mask_runtime.binary_threshold)
+        _append_switch(
+            mask,
+            "--keep-largest-component",
+            mask_runtime.keep_largest_component,
         )
     else:
         mask = _python(
@@ -200,14 +318,26 @@ def _build_stages(config: EventConfig) -> list[Stage]:
             "annotate_object_masks_sam3_video.py",
             event,
             "--model-dir",
-            config.sam3_model_dir,
-            "--text-prompt",
-            config.mask_prompt,
+            mask_runtime.model_dir,
             "--camera",
             config.camera,
             "--output-dir",
-            config.mask_output_dir,
+            mask_runtime.output_dir,
+            "--selection",
+            mask_runtime.selection,
+            "--device",
+            mask_runtime.device,
+            "--dtype",
+            mask_runtime.dtype,
         )
+        _append_optional(mask, "--text-prompt", mask_runtime.prompt)
+        _append_optional(mask, "--object-id", mask_runtime.object_id)
+        _append_switch(
+            mask,
+            "--keep-largest-component",
+            mask_runtime.keep_largest_component,
+        )
+        _append_switch(mask, "--fail-on-empty", mask_runtime.fail_on_empty)
 
     annotations = _python(
         config.repo_root,
@@ -228,7 +358,7 @@ def _build_stages(config: EventConfig) -> list[Stage]:
         "--pose-dir",
         pose_dir,
         "--mask-dir",
-        config.mask_output_dir,
+        mask_runtime.output_dir,
         "--crop-size",
         config.crop_size,
     )
@@ -254,7 +384,7 @@ def _build_stages(config: EventConfig) -> list[Stage]:
         "--calibration",
         event / "calib" / f"camera{config.camera}.npz",
         "--mask-dir",
-        config.mask_output_dir,
+        mask_runtime.output_dir,
     )
 
     validate_dataset = _python(
@@ -279,11 +409,11 @@ def _build_stages(config: EventConfig) -> list[Stage]:
         Stage("propagate", "传播抓取姿态到无手帧", propagate, lambda: (propagation_dir / "propagation_report.json").is_file(), "人工查看 overlay 并填写 propagation_visual_review.json。"),
         Stage(
             "mask",
-            f"生成目标 Mask（{config.mask_method}）",
+            f"生成目标 Mask（{mask_runtime.method}，来源={mask_runtime.source}）",
             mask,
             lambda: all(
                 (
-                    config.mask_output_dir
+                    mask_runtime.output_dir
                     / f"{frame}_camera{config.camera}.png"
                 ).is_file()
                 for frame in config.frames.no_hand
@@ -331,10 +461,92 @@ def main() -> int:
     parser.add_argument("--from-stage", default=None)
     parser.add_argument("--to-stage", default=None)
     parser.add_argument("--list-stages", action="store_true")
+
+    mask_group = parser.add_argument_group(
+        "Mask runtime override",
+        "默认读取 YAML；这些参数只覆盖本次运行，不修改 YAML。",
+    )
+    mask_group.add_argument(
+        "--mask-method",
+        choices=("config", "manual", "auto", "sam3_image", "sam3_video"),
+        default="config",
+        help=(
+            "config=沿用 YAML；manual=人工多边形；auto=SAM3 视频跟踪；"
+            "sam3_image=逐帧自动分割；sam3_video=视频自动跟踪"
+        ),
+    )
+    mask_group.add_argument(
+        "--mask-prompt",
+        default=None,
+        help="覆盖 YAML 的 SAM3 文本提示，例如 'cardboard box'",
+    )
+    mask_group.add_argument(
+        "--mask-output-dir",
+        type=Path,
+        default=None,
+        help="覆盖 Mask 输出目录；相对路径以仓库根目录解析",
+    )
+    mask_group.add_argument(
+        "--mask-model-dir",
+        type=Path,
+        default=None,
+        help="覆盖 SAM3 模型目录；相对路径以仓库根目录解析",
+    )
+    mask_group.add_argument(
+        "--mask-device",
+        choices=("auto", "cuda", "cpu"),
+        default="auto",
+    )
+    mask_group.add_argument(
+        "--mask-dtype",
+        choices=("auto", "bfloat16", "float16", "float32"),
+        default="auto",
+    )
+    mask_group.add_argument(
+        "--mask-score-threshold",
+        type=float,
+        default=None,
+        help="仅 sam3_image：候选分数阈值，对应脚本 --threshold",
+    )
+    mask_group.add_argument(
+        "--mask-binary-threshold",
+        type=float,
+        default=None,
+        help="仅 sam3_image：二值化阈值，对应脚本 --mask-threshold",
+    )
+    mask_group.add_argument(
+        "--mask-selection",
+        choices=("best-track", "object-id", "union", "highest-score", "largest"),
+        default="best-track",
+        help="仅 sam3_video：目标轨迹选择策略",
+    )
+    mask_group.add_argument(
+        "--mask-object-id",
+        type=int,
+        default=None,
+        help="仅 sam3_video 且 selection=object-id 时使用",
+    )
+    mask_group.add_argument(
+        "--mask-keep-largest-component",
+        action="store_true",
+        help="自动标注后仅保留最大连通区域",
+    )
+    mask_group.add_argument(
+        "--mask-fail-on-empty",
+        action="store_true",
+        help="仅 sam3_video：任一帧为空 Mask 时立即失败",
+    )
+
     args = parser.parse_args()
 
+    for option_name in ("mask_score_threshold", "mask_binary_threshold"):
+        value = getattr(args, option_name)
+        if value is not None and not 0.0 <= value <= 1.0:
+            parser.error(f"--{option_name.replace('_', '-')} 必须位于 [0, 1]")
+
     config = load_event_config(args.config, repo_root=args.repo_root)
-    stages = _build_stages(config)
+    mask_runtime = _resolve_mask_runtime(config, args)
+    stages = _build_stages(config, mask_runtime)
     if args.list_stages:
         for stage in stages:
             print(f"{stage.name:16s} {stage.description}")
@@ -343,8 +555,34 @@ def main() -> int:
     selected = _select_stages(
         stages, args.stages, args.from_stage, args.to_stage
     )
+    selected_names = {stage.name for stage in selected}
+    if "mask" in selected_names and mask_runtime.method.startswith("sam3"):
+        if not mask_runtime.prompt or not mask_runtime.prompt.strip():
+            parser.error(
+                "自动 Mask 需要文本提示：请在 YAML 设置 mask.text_prompt，"
+                "或传入 --mask-prompt"
+            )
+        if (
+            mask_runtime.method == "sam3_video"
+            and mask_runtime.selection == "object-id"
+            and mask_runtime.object_id is None
+        ):
+            parser.error(
+                "--mask-selection object-id 时必须同时提供 --mask-object-id"
+            )
+
     print(f"event: {config.event_id} ({config.object_name}, {config.hand})")
     print(f"config: {config.source_path}")
+    print("layout:")
+    print(f"  episode input : {config.episode_dir}")
+    print(f"  event workspace: {config.event_dir}")
+    print(f"  final dataset  : {config.dataset_dir}")
+    print(f"  pose input     : {config.pose_txt or 'auto/event poses'}")
+    print(
+        "mask: "
+        f"method={mask_runtime.method}, source={mask_runtime.source}, "
+        f"output={mask_runtime.output_dir}"
+    )
     print(f"mode: {'execute' if args.execute else 'plan only'}\n")
 
     run_records: list[dict[str, object]] = []
@@ -386,6 +624,29 @@ def main() -> int:
             {
                 "config": str(config.source_path),
                 "event_id": config.event_id,
+                "layout": {
+                    "episode_input": str(config.episode_dir),
+                    "event_workspace": str(config.event_dir),
+                    "final_dataset": str(config.dataset_dir),
+                    "pose_input": (
+                        str(config.pose_txt) if config.pose_txt else None
+                    ),
+                },
+                "mask_runtime": {
+                    "method": mask_runtime.method,
+                    "source": mask_runtime.source,
+                    "output_dir": str(mask_runtime.output_dir),
+                    "prompt": mask_runtime.prompt,
+                    "model_dir": str(mask_runtime.model_dir),
+                    "device": mask_runtime.device,
+                    "dtype": mask_runtime.dtype,
+                    "selection": mask_runtime.selection,
+                    "object_id": mask_runtime.object_id,
+                    "keep_largest_component": (
+                        mask_runtime.keep_largest_component
+                    ),
+                    "fail_on_empty": mask_runtime.fail_on_empty,
+                },
                 "records": run_records,
             },
         )
